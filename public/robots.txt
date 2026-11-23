@@ -1,5 +1,5 @@
 # Robots.txt untuk Website Resmi Karang Taruna Manis Jaya
-# Domain: https://karangtarunamanisjaya.my.id/
+# Website: https://karangtarunamanisjaya.github.io/katar/
 # Lokasi: Tangerang, Banten, Indonesia
 
 User-agent: *
@@ -39,4 +39,4 @@ Allow: /
 Allow: /sitemap.xml
 
 # Lokasi Peta Situs Resmi (Sitemap)
-Sitemap: https://karangtarunamanisjaya.my.id/sitemap.xml
+Sitemap: https://karangtarunamanisjaya.github.io/katar/sitemap.xml

@@ -14,7 +14,7 @@
         var isCustomDomain = !hostname.includes('github.io');
 
         if (isCustomDomain) {
-          // Custom domain (karangtarunamanisjaya.my.id) is mounted at root /
+          // Root-mounted hosting (AI Studio / Cloudflare Pages)
           var subPath = path.replace(/^\/+/, '');
           window.location.replace('/' + (subPath ? '#' + subPath : '') + window.location.search);
         } else {

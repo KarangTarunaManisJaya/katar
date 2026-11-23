@@ -349,8 +349,8 @@ function AppContent() {
         description: targetSeo.desc,
         canonicalUrl:
           currentTab === 'beranda'
-            ? 'https://karangtarunamanisjaya.my.id/'
-            : `https://karangtarunamanisjaya.my.id/#${currentTab}`,
+            ? 'https://karangtarunamanisjaya.github.io/katar/'
+            : `https://karangtarunamanisjaya.github.io/katar/#${currentTab}`,
       });
     }
   }, [currentTab, selectedActivity]);

@@ -88,7 +88,13 @@ export const PengaturanUmumView: React.FC<PengaturanUmumViewProps> = ({ onToast,
   // 2. Kontak & Media Sosial
   const [email, setEmail] = useState(() => localStorage.getItem('kt_email') || 'karangtarunamanisjaya@gmail.com');
   const [telepon, setTelepon] = useState(() => localStorage.getItem('kt_telepon') || '0812 8912 3456');
-  const [website, setWebsite] = useState(() => localStorage.getItem('kt_website') || 'https://karangtarunamanisjaya.my.id');
+  const [website, setWebsite] = useState(() => {
+    const saved = localStorage.getItem('kt_website');
+    if (!saved || saved.includes('karangtarunamanisjaya.my.id')) {
+      return 'https://karangtarunamanisjaya.github.io/katar';
+    }
+    return saved;
+  });
   const [facebook, setFacebook] = useState(() => localStorage.getItem('kt_facebook') || 'Karang Taruna Manis Jaya');
   const [instagram, setInstagram] = useState(() => localStorage.getItem('kt_instagram') || '@karangtarunamanisjaya');
   const [youtube, setYoutube] = useState(() => localStorage.getItem('kt_youtube') || 'Karang Taruna Manis Jaya Official');

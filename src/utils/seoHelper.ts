@@ -29,8 +29,8 @@ export const DEFAULT_SEO = {
     'Portal resmi Karang Taruna Manis Jaya, Tangerang. Wadah kegiatan pemuda dalam pembangunan sosial, kemasyarakatan, inovasi kepemudaan, dan bakti warga.',
   keywords:
     'Karang Taruna Manis Jaya, Tangerang, organisasi pemuda Tangerang, kegiatan pemuda, sosial, kemasyarakatan, Kelurahan Manis Jaya, Jatiuwung Tangerang, pemuda Banten, warta kepemudaan',
-  canonicalUrl: 'https://karangtarunamanisjaya.my.id/',
-  imageUrl: 'https://karangtarunamanisjaya.my.id/logo.png?v=2',
+  canonicalUrl: 'https://karangtarunamanisjaya.github.io/katar/',
+  imageUrl: 'https://karangtarunamanisjaya.github.io/katar/logo.png?v=2',
   type: 'website' as const,
 };
 
@@ -102,15 +102,15 @@ export function updatePageSeo(options: SeoMetadataOptions): void {
       author: {
         '@type': 'Organization',
         name: options.articleData.authorName || 'Karang Taruna Manis Jaya',
-        url: 'https://karangtarunamanisjaya.my.id/',
+        url: 'https://karangtarunamanisjaya.github.io/katar/',
       },
       publisher: {
         '@type': 'Organization',
         name: 'Karang Taruna Manis Jaya',
-        url: 'https://karangtarunamanisjaya.my.id/',
+        url: 'https://karangtarunamanisjaya.github.io/katar/',
         logo: {
           '@type': 'ImageObject',
-          url: 'https://karangtarunamanisjaya.my.id/logo.png',
+          url: 'https://karangtarunamanisjaya.github.io/katar/logo.png',
         },
       },
       description: description,

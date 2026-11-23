@@ -1203,7 +1203,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
 
 export default defineConfig(() => {
   const port = parseInt(process.env.PORT || '3000', 10);
-  // Support both custom domains (karangtarunamanisjaya.my.id) and subpaths (/katar/) seamlessly
+  // Support GitHub Pages subpath (https://karangtarunamanisjaya.github.io/katar/) and root previews seamlessly
   const base = process.env.VITE_BASE || './';
 
   return {

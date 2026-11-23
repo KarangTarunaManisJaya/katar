@@ -10,7 +10,7 @@
     <meta name="keywords" content="Karang Taruna Manis Jaya, Tangerang, organisasi pemuda Tangerang, kegiatan pemuda, sosial, kemasyarakatan, Kelurahan Manis Jaya, Jatiuwung Tangerang, pemuda Banten, warta kepemudaan" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <meta name="googlebot" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" />
-    <link rel="canonical" href="https://karangtarunamanisjaya.my.id/" />
+    <link rel="canonical" href="https://karangtarunamanisjaya.github.io/katar/" />
     <meta name="author" content="Karang Taruna Manis Jaya" />
 
     <!-- Metadata Geografis & Wilayah (Tangerang, Banten, Indonesia) -->
@@ -23,11 +23,11 @@
     <meta property="og:site_name" content="Karang Taruna Manis Jaya" />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="id_ID" />
-    <meta property="og:url" content="https://karangtarunamanisjaya.my.id/" />
+    <meta property="og:url" content="https://karangtarunamanisjaya.github.io/katar/" />
     <meta property="og:title" content="Karang Taruna Manis Jaya | Organisasi Pemuda Tangerang" />
     <meta property="og:description" content="Portal resmi Karang Taruna Manis Jaya, Tangerang. Wadah kegiatan pemuda dalam pembangunan sosial, kemasyarakatan, inovasi kepemudaan, dan bakti warga." />
-    <meta property="og:image" content="https://karangtarunamanisjaya.my.id/logo.png?v=2" />
-    <meta property="og:image:secure_url" content="https://karangtarunamanisjaya.my.id/logo.png?v=2" />
+    <meta property="og:image" content="https://karangtarunamanisjaya.github.io/katar/logo.png?v=2" />
+    <meta property="og:image:secure_url" content="https://karangtarunamanisjaya.github.io/katar/logo.png?v=2" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="512" />
     <meta property="og:image:height" content="512" />
@@ -37,7 +37,7 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Karang Taruna Manis Jaya | Organisasi Pemuda Tangerang" />
     <meta name="twitter:description" content="Portal resmi Karang Taruna Manis Jaya, Tangerang. Wadah kegiatan pemuda dalam pembangunan sosial, kemasyarakatan, dan kepemudaan." />
-    <meta name="twitter:image" content="https://karangtarunamanisjaya.my.id/logo.png?v=2" />
+    <meta name="twitter:image" content="https://karangtarunamanisjaya.github.io/katar/logo.png?v=2" />
     <meta name="twitter:image:alt" content="Logo Resmi Karang Taruna Manis Jaya Kota Tangerang" />
 
     <!-- Format & Web App Settings -->
@@ -66,22 +66,22 @@
       "@graph": [
         {
           "@type": ["Organization", "NGO"],
-          "@id": "https://karangtarunamanisjaya.my.id/#organization",
+          "@id": "https://karangtarunamanisjaya.github.io/katar/#organization",
           "name": "Karang Taruna Manis Jaya",
           "alternateName": [
             "Karang Taruna Kelurahan Manis Jaya",
             "KT Manis Jaya",
             "Karang Taruna Manis Jaya Tangerang"
           ],
-          "url": "https://karangtarunamanisjaya.my.id/",
+          "url": "https://karangtarunamanisjaya.github.io/katar/",
           "logo": {
             "@type": "ImageObject",
-            "url": "https://karangtarunamanisjaya.my.id/logo.png",
+            "url": "https://karangtarunamanisjaya.github.io/katar/logo.png",
             "width": 512,
             "height": 512,
             "caption": "Logo Resmi Karang Taruna Manis Jaya Kota Tangerang"
           },
-          "image": "https://karangtarunamanisjaya.my.id/logo.png",
+          "image": "https://karangtarunamanisjaya.github.io/katar/logo.png",
           "description": "Organisasi pemuda Karang Taruna Kelurahan Manis Jaya, Kecamatan Jatiuwung, Kota Tangerang, Banten. Bergerak dalam pembinaan generasi muda, kegiatan sosial, kemasyarakatan, olahraga, dan pemberdayaan lingkungan.",
           "address": {
             "@type": "PostalAddress",
@@ -113,17 +113,17 @@
         },
         {
           "@type": "WebSite",
-          "@id": "https://karangtarunamanisjaya.my.id/#website",
-          "url": "https://karangtarunamanisjaya.my.id/",
+          "@id": "https://karangtarunamanisjaya.github.io/katar/#website",
+          "url": "https://karangtarunamanisjaya.github.io/katar/",
           "name": "Karang Taruna Manis Jaya",
           "description": "Portal resmi organisasi pemuda Karang Taruna Manis Jaya, Tangerang. Informasi kegiatan pemuda, sosial, kemasyarakatan, warta rilis, dan jadwal agenda.",
           "publisher": {
-            "@id": "https://karangtarunamanisjaya.my.id/#organization"
+            "@id": "https://karangtarunamanisjaya.github.io/katar/#organization"
           },
           "inLanguage": "id-ID",
           "potentialAction": {
             "@type": "SearchAction",
-            "target": "https://karangtarunamanisjaya.my.id/?q={search_term_string}",
+            "target": "https://karangtarunamanisjaya.github.io/katar/?q={search_term_string}",
             "query-input": "required name=search_term_string"
           }
         }
@@ -136,8 +136,7 @@
       if ('serviceWorker' in navigator) {
         const isProdSite =
           window.location.hostname.includes('github.io') ||
-          window.location.hostname.includes('pages.dev') ||
-          window.location.hostname.includes('karangtarunamanisjaya.my.id');
+          window.location.hostname.includes('pages.dev');
         if (!isProdSite) {
           navigator.serviceWorker.getRegistrations().then((registrations) => {
             for (const registration of registrations) {

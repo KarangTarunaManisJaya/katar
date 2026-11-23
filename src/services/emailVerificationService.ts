@@ -115,9 +115,10 @@ export function validateEmailAddress(email: string): EmailValidationResult {
 
 export function getVerificationUrl(to: string, code: string): string {
   if (typeof window !== 'undefined' && window.location?.origin) {
-    return `${window.location.origin}/?action=verify_email&email=${encodeURIComponent(to)}&code=${encodeURIComponent(code)}`;
+    const basePath = (window.location.pathname || '/').replace(/\/+$/, '');
+    return `${window.location.origin}${basePath}/?action=verify_email&email=${encodeURIComponent(to)}&code=${encodeURIComponent(code)}`;
   }
-  return `https://karangtarunamanisjaya.my.id/?action=verify_email&email=${encodeURIComponent(to)}&code=${encodeURIComponent(code)}`;
+  return `https://karangtarunamanisjaya.github.io/katar/?action=verify_email&email=${encodeURIComponent(to)}&code=${encodeURIComponent(code)}`;
 }
 
 /**
@@ -207,7 +208,7 @@ export function generateOfficialVerificationEmailHtml(params: SendVerificationEm
 
               <p style="font-size: 13px; line-height: 1.6; color: #64748b; margin: 0;">
                 Pengirim Resmi: <strong style="color: #0f172a;">karangtarunamanisjaya@gmail.com</strong><br>
-                Website Resmi: <a href="https://karangtarunamanisjaya.my.id" style="color: #2563eb; text-decoration: none; font-weight: 600;">karangtarunamanisjaya.my.id</a><br>
+                Website Resmi: <a href="https://karangtarunamanisjaya.github.io/katar" style="color: #2563eb; text-decoration: none; font-weight: 600;">karangtarunamanisjaya.github.io/katar</a><br>
                 Sekretariat: Kelurahan Manis Jaya, Jatiuwung, Kota Tangerang.
               </p>
             </td>
@@ -387,7 +388,7 @@ export function getEmailProviderWebUrl(email: string): string {
  */
 export function getDirectGmailComposeUrl(to: string, code: string, name: string): string {
   const subject = `[Karang Taruna Manis Jaya] Kode Verifikasi Pendaftaran: ${code}`;
-  const body = `Halo ${name},\n\nTerima kasih telah mendaftar ke Sistem Karang Taruna Kelurahan Manis Jaya.\n\nKode Verifikasi Resmi 6 Digit Anda adalah:\n\n>>> ${code} <<<\n\nMasukkan 6 digit angka di atas pada formulir pendaftaran untuk mengaktifkan akun Anda.\n\nPengirim Resmi: karangtarunamanisjaya@gmail.com\nWebsite: https://karangtarunamanisjaya.my.id\n\nSalam Pemuda,\nPengurus Karang Taruna Kelurahan Manis Jaya`;
+  const body = `Halo ${name},\n\nTerima kasih telah mendaftar ke Sistem Karang Taruna Kelurahan Manis Jaya.\n\nKode Verifikasi Resmi 6 Digit Anda adalah:\n\n>>> ${code} <<<\n\nMasukkan 6 digit angka di atas pada formulir pendaftaran untuk mengaktifkan akun Anda.\n\nPengirim Resmi: karangtarunamanisjaya@gmail.com\nWebsite: https://karangtarunamanisjaya.github.io/katar\n\nSalam Pemuda,\nPengurus Karang Taruna Kelurahan Manis Jaya`;
   return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 

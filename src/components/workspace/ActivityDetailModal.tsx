@@ -614,12 +614,12 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
   // Dynamic SEO Synchronization untuk artikel/kegiatan yang sedang dibuka
   React.useEffect(() => {
     if (activity) {
-      const canonicalArticleUrl = `https://karangtarunamanisjaya.my.id/#berita-${activity.id}`;
+      const canonicalArticleUrl = `https://karangtarunamanisjaya.github.io/katar/#berita-${activity.id}`;
       const articleImg =
         activity.image ||
         (activity.photos && activity.photos.length > 0
           ? activity.photos[0]
-          : 'https://karangtarunamanisjaya.my.id/logo.png?v=2');
+          : 'https://karangtarunamanisjaya.github.io/katar/logo.png?v=2');
       const articleSnippet =
         activity.metaDescription ||
         activity.description ||
@@ -630,7 +630,7 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
         title: activity.title,
         description: articleSnippet.slice(0, 160),
         canonicalUrl: canonicalArticleUrl,
-        imageUrl: articleImg.startsWith('/') ? `https://karangtarunamanisjaya.my.id${articleImg}` : articleImg,
+        imageUrl: articleImg.startsWith('/') ? `https://karangtarunamanisjaya.github.io/katar${articleImg}` : articleImg,
         type: 'article',
         articleData: {
           headline: activity.title,
