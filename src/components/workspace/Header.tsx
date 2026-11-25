@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Smartphone,
   Sparkles,
+  Search,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { UserAccount, isOwnerAdminAccount } from '../../types/auth';
@@ -54,6 +55,9 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
+  searchQuery = '',
+  onSearchChange,
+  searchPlaceholder = 'Cari Karang Taruna Manis Jaya, berita, agenda...',
   currentUser,
   onOpenLoginModal,
   onLogout,
@@ -153,6 +157,31 @@ export const Header: React.FC<HeaderProps> = ({
           </span>
         </button>
       </div>
+
+      {/* Center: Quick Portal Search */}
+      {onSearchChange && (
+        <div className="hidden md:flex flex-1 max-w-xs lg:max-w-sm mx-4 relative">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder={searchPlaceholder}
+            aria-label="Pencarian Karang Taruna Manis Jaya"
+            className="w-full pl-9 pr-8 py-1.5 bg-slate-50 hover:bg-slate-100/80 focus:bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => onSearchChange('')}
+              aria-label="Hapus pencarian"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Right: Cloud Sync Status, Notification with red badge 3 & Administrator profile pill */}
       <div className="flex items-center gap-3 sm:gap-4 shrink-0">

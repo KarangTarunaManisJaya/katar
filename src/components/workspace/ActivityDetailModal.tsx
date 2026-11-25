@@ -626,9 +626,21 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
         activity.subtitle ||
         `Dokumentasi dan informasi warta kegiatan ${activity.title} Karang Taruna Kelurahan Manis Jaya, Tangerang.`;
 
+      const articleTags = Array.from(
+        new Set([
+          'Karang Taruna Manis Jaya',
+          'Karang Taruna Tangerang',
+          activity.category || 'Kegiatan Pemuda',
+          activity.location || 'Kelurahan Manis Jaya',
+          ...(Array.isArray(activity.tags) ? activity.tags : []),
+        ].filter(Boolean))
+      );
+
       updatePageSeo({
         title: activity.title,
         description: articleSnippet.slice(0, 160),
+        keywords: articleTags.join(', '),
+        tags: articleTags,
         canonicalUrl: canonicalArticleUrl,
         imageUrl: articleImg.startsWith('/') ? `https://karangtarunamanisjaya.github.io/katar${articleImg}` : articleImg,
         type: 'article',
@@ -639,6 +651,7 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
           category: activity.category || activity.badge || 'Warta Pemuda',
           description: articleSnippet,
           location: activity.location,
+          tags: articleTags,
         },
       });
     }

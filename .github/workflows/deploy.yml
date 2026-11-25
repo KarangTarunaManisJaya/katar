@@ -56,3 +56,18 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Notify Search Engines via IndexNow
+        continue-on-error: true
+        run: |
+          curl -s -X POST "https://api.indexnow.org/indexnow" \
+            -H "Content-Type: application/json; charset=utf-8" \
+            -d '{
+              "host": "karangtarunamanisjaya.github.io",
+              "key": "ktmanisjayatangerang2026seo",
+              "keyLocation": "https://karangtarunamanisjaya.github.io/katar/ktmanisjayatangerang2026seo.txt",
+              "urlList": [
+                "https://karangtarunamanisjaya.github.io/katar/"
+              ]
+            }' || true
+

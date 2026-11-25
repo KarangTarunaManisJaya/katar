@@ -43,6 +43,8 @@ interface SemuaBeritaViewProps {
   canManageNews?: boolean;
   isLoggedIn?: boolean;
   onOpenLoginModal?: () => void;
+  externalSearchQuery?: string;
+  onExternalSearchChange?: (q: string) => void;
 }
 
 export const SemuaBeritaView: React.FC<SemuaBeritaViewProps> = ({
@@ -55,11 +57,37 @@ export const SemuaBeritaView: React.FC<SemuaBeritaViewProps> = ({
   canManageNews = false,
   isLoggedIn = false,
   onOpenLoginModal,
+  externalSearchQuery = '',
+  onExternalSearchChange,
 }) => {
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(externalSearchQuery);
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [sortBy, setSortBy] = useState<'terbaru' | 'terlama' | 'foto'>('terbaru');
   const [viewMode, setViewMode] = useState<'grid' | 'list' | 'magazine'>('grid');
+
+  React.useEffect(() => {
+    setSearchQuery(externalSearchQuery);
+  }, [externalSearchQuery]);
+
+  const handleUpdateSearch = (value: string) => {
+    setSearchQuery(value);
+    onExternalSearchChange?.(value);
+  };
+
+  const popularNewsTags = useMemo(() => {
+    const baseTags = [
+      'Karang Taruna Manis Jaya',
+      'Karang Taruna Tangerang',
+      'Bakti Sosial',
+      'Gotong Royong',
+      'Futsal',
+      'Lingkungan',
+      'Jatiuwung',
+      'UMKM',
+    ];
+    const dynamicTags = activities.flatMap((a) => (Array.isArray(a.tags) ? a.tags : []));
+    return Array.from(new Set([...baseTags, ...dynamicTags].filter(Boolean))).slice(0, 12);
+  }, [activities]);
 
   // Categories list
   const categories = [
@@ -76,14 +104,27 @@ export const SemuaBeritaView: React.FC<SemuaBeritaViewProps> = ({
 
   // Filtering and sorting logic
   const filteredActivities = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const isPortalIdentityQuery =
+      q === 'karang taruna manis jaya' ||
+      q === 'karang taruna tangerang' ||
+      q === 'karang taruna' ||
+      q === 'manis jaya' ||
+      q === 'tangerang' ||
+      q === 'katar';
+
     let result = activities.filter((act) => {
       const matchSearch =
-        (act.title || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (act.description || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (act.location || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (act.author || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (act.subtitle && act.subtitle.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (act.tags && act.tags.some((t) => (t || '').toLowerCase().includes(searchQuery.toLowerCase())));
+        !q ||
+        isPortalIdentityQuery ||
+        (act.title || '').toLowerCase().includes(q) ||
+        (act.description || '').toLowerCase().includes(q) ||
+        (act.location || '').toLowerCase().includes(q) ||
+        (act.author || '').toLowerCase().includes(q) ||
+        (act.category || '').toLowerCase().includes(q) ||
+        (act.badge || '').toLowerCase().includes(q) ||
+        (act.subtitle && act.subtitle.toLowerCase().includes(q)) ||
+        (act.tags && act.tags.some((t) => (t || '').toLowerCase().includes(q)));
 
       if (selectedCategory === 'Arsip Kegiatan') {
         return matchSearch && act.isArchived === true;
@@ -199,8 +240,8 @@ export const SemuaBeritaView: React.FC<SemuaBeritaViewProps> = ({
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari berita berdasarkan judul, tempat, penulis, atau kata kunci..."
+              onChange={(e) => handleUpdateSearch(e.target.value)}
+              placeholder="Cari Karang Taruna Manis Jaya, judul berita, tempat, atau tag..."
               className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
             />
           </div>
@@ -253,7 +294,7 @@ export const SemuaBeritaView: React.FC<SemuaBeritaViewProps> = ({
           </div>
         </div>
 
-        {/* Category Filter Pills */}
+        {/* Category Filter Buttons */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
           {categories.map((cat) => {
             const isActive = selectedCategory === cat;
@@ -268,6 +309,28 @@ export const SemuaBeritaView: React.FC<SemuaBeritaViewProps> = ({
                 }`}
               >
                 <span>{cat}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Popular Search Tags */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+          <span className="text-[11px] font-bold text-slate-500 mr-1">Tag Pencarian:</span>
+          {popularNewsTags.map((tag) => {
+            const active = searchQuery.trim().toLowerCase() === tag.toLowerCase();
+            return (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => handleUpdateSearch(active ? '' : tag)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                  active
+                    ? 'bg-slate-900 text-white shadow-2xs'
+                    : 'bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700'
+                }`}
+              >
+                #{tag}
               </button>
             );
           })}
@@ -307,7 +370,7 @@ export const SemuaBeritaView: React.FC<SemuaBeritaViewProps> = ({
           ) : (
             <button
               onClick={() => {
-                setSearchQuery('');
+                handleUpdateSearch('');
                 setSelectedCategory('Semua');
               }}
               className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"

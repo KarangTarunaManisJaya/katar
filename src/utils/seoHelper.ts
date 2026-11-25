@@ -8,6 +8,7 @@ export interface SeoMetadataOptions {
   title?: string;
   description?: string;
   keywords?: string;
+  tags?: string[];
   canonicalUrl?: string;
   imageUrl?: string;
   type?: 'website' | 'article';
@@ -20,15 +21,16 @@ export interface SeoMetadataOptions {
     image?: string;
     description?: string;
     location?: string;
+    tags?: string[];
   };
 }
 
 export const DEFAULT_SEO = {
-  title: 'Karang Taruna Manis Jaya | Organisasi Pemuda Tangerang',
+  title: 'Karang Taruna Manis Jaya | Karang Taruna Tangerang',
   description:
-    'Portal resmi Karang Taruna Manis Jaya, Tangerang. Wadah kegiatan pemuda dalam pembangunan sosial, kemasyarakatan, inovasi kepemudaan, dan bakti warga.',
+    'Portal resmi Karang Taruna Manis Jaya, Karang Taruna Kota Tangerang. Info kegiatan pemuda, sosial, agenda, warta, dan layanan warga.',
   keywords:
-    'Karang Taruna Manis Jaya, Tangerang, organisasi pemuda Tangerang, kegiatan pemuda, sosial, kemasyarakatan, Kelurahan Manis Jaya, Jatiuwung Tangerang, pemuda Banten, warta kepemudaan',
+    'Karang Taruna Manis Jaya, Karang Taruna Tangerang, Karang Taruna Kota Tangerang, Karang Taruna Manis Jaya Tangerang, Karang Taruna Kelurahan Manis Jaya, Karang Taruna Jatiuwung, Katar Manis Jaya, Katar Tangerang, organisasi pemuda Tangerang, kegiatan pemuda Tangerang, bakti sosial pemuda, gotong royong Manis Jaya, futsal pemuda Tangerang, UMKM pemuda Banten, warta kepemudaan, agenda pemuda Manis Jaya',
   canonicalUrl: 'https://karangtarunamanisjaya.github.io/katar/',
   imageUrl: 'https://karangtarunamanisjaya.github.io/katar/logo.png?v=2',
   type: 'website' as const,
@@ -91,6 +93,14 @@ export function updatePageSeo(options: SeoMetadataOptions): void {
   // 5. Dynamic JSON-LD Article Schema jika sedang membaca berita
   const existingArticleSchema = document.getElementById('dynamic-article-jsonld');
   if (options.articleData) {
+    const mergedTags = Array.from(
+      new Set([
+        'Karang Taruna Manis Jaya',
+        'Karang Taruna Tangerang',
+        ...(options.tags || []),
+        ...(options.articleData.tags || []),
+      ].filter(Boolean))
+    );
     const articleJson = {
       '@context': 'https://schema.org',
       '@type': 'NewsArticle',
@@ -114,6 +124,7 @@ export function updatePageSeo(options: SeoMetadataOptions): void {
         },
       },
       description: description,
+      keywords: mergedTags.join(', '),
       articleSection: options.articleData.category || 'Warta Pemuda',
       inLanguage: 'id-ID',
     };

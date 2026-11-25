@@ -247,7 +247,15 @@ function AppContent() {
   const [showAddNews, setShowAddNews] = useState(false);
   const [showFirebaseModal, setShowFirebaseModal] = useState(false);
   const [showApkModal, setShowApkModal] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const qParam = new URLSearchParams(window.location.search).get('q');
+        return qParam ? qParam.trim() : '';
+      } catch {}
+    }
+    return '';
+  });
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>({
@@ -304,7 +312,17 @@ function AppContent() {
 
     handleHash();
     window.addEventListener('hashchange', handleHash);
-    return () => window.removeEventListener('hashchange', handleHash);
+    const handlePopState = () => {
+      try {
+        const qParam = new URLSearchParams(window.location.search).get('q');
+        if (qParam !== null) setSearchQuery(qParam.trim());
+      } catch {}
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('hashchange', handleHash);
+      window.removeEventListener('popstate', handlePopState);
+    };
   }, [activities]);
 
   // Dynamic SEO Synchronization per Tab Publik jika tidak ada modal artikel yang terbuka
@@ -1011,7 +1029,12 @@ function AppContent() {
       {/* Top Header - Matches the photo */}
       <Header
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={(q) => {
+          setSearchQuery(q);
+          if (q.trim() && currentTab !== 'beranda' && currentTab !== 'berita') {
+            setCurrentTab('beranda');
+          }
+        }}
         currentUser={currentUser}
         isLoggedIn={isLoggedIn}
         onOpenSettings={() => setCurrentTab('pengaturan')}
@@ -1031,12 +1054,12 @@ function AppContent() {
         }}
         searchPlaceholder={
           currentTab === 'ringkasan' || currentTab === 'beranda'
-            ? 'Cari kegiatan, agenda, dokumentasi, atau informasi...'
+            ? 'Cari Karang Taruna Manis Jaya, berita, agenda...'
             : currentTab === 'anggota'
             ? 'Cari nama, NIK, nomor anggota, atau nomor HP...'
             : currentTab === 'surat'
             ? 'Cari dokumen, nomor surat, atau kategori...'
-            : 'Cari menu, dokumen, anggota, atau informasi...'
+            : 'Cari Karang Taruna Manis Jaya atau tag...'
         }
       />
 
@@ -1284,12 +1307,14 @@ function AppContent() {
                   }}
                   onToast={showToast}
                   onSelectActivity={(act) => setSelectedActivity(act)}
-                  activities={activeActivities}
+                  activities={activities.filter((act) => !act.isArchived)}
                   archivedCount={archivedActivitiesCount}
                   onDownloadApk={() => setShowApkModal(true)}
                   currentUser={currentUser}
                   isLoggedIn={isLoggedIn}
                   onOpenLoginModal={() => setShowLoginModal(true)}
+                  searchQuery={searchQuery}
+                  onSearchChange={setSearchQuery}
                 />
               )}
 
@@ -1373,6 +1398,8 @@ function AppContent() {
                   canManageNews={canManageNews}
                   isLoggedIn={isLoggedIn}
                   onOpenLoginModal={() => setShowLoginModal(true)}
+                  externalSearchQuery={searchQuery}
+                  onExternalSearchChange={setSearchQuery}
                 />
               )}
 
