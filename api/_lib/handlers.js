@@ -1,25 +1,19 @@
-import type { IncomingMessage, ServerResponse } from 'http';
 import crypto from 'crypto';
 
-export interface ApiRequest extends IncomingMessage {
-  body?: any;
-  query?: Record<string, string | string[] | undefined>;
-}
-
-const pdfStore = new Map<string, { filename: string; buffer: Buffer; timestamp: number }>();
+const pdfStore = new Map();
 
 const DEFAULT_GITHUB_REPO = 'KarangTarunaManisJaya/katar';
 const DEFAULT_GITHUB_DB_BRANCH = 'turso-backup';
 const DEFAULT_GITHUB_DB_FILE = 'database/turso_backup.json';
 
-function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {
+function sendJson(res, statusCode, data) {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.end(JSON.stringify(data));
 }
 
-async function readJsonBody(req: ApiRequest): Promise<any> {
+async function readJsonBody(req) {
   if (req.body !== undefined && req.body !== null) {
     if (typeof req.body === 'string') {
       try {
@@ -28,33 +22,59 @@ async function readJsonBody(req: ApiRequest): Promise<any> {
         return {};
       }
     }
+    if (Buffer.isBuffer(req.body)) {
+      try {
+        return JSON.parse(req.body.toString('utf-8') || '{}');
+      } catch {
+        return {};
+      }
+    }
     return req.body;
   }
 
+  // Prevent Vercel Serverless 504 hang if stream was already consumed or has zero length
+  const contentLen = req.headers?.['content-length'];
+  if (req.readableEnded || contentLen === '0') {
+    return {};
+  }
+
   return await new Promise((resolve) => {
+    let settled = false;
     let raw = '';
-    req.on('data', (chunk: any) => {
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(val);
+    };
+
+    const timer = setTimeout(() => finish({}), 2500);
+
+    req.on('data', (chunk) => {
       raw += chunk;
     });
     req.on('end', () => {
       try {
-        resolve(JSON.parse(raw || '{}'));
+        finish(JSON.parse(raw || '{}'));
       } catch {
-        resolve({});
+        finish({});
       }
     });
-    req.on('error', () => resolve({}));
+    req.on('error', () => finish({}));
   });
 }
 
-function normalizeRoute(req: ApiRequest): { routePath: string; urlObj: URL } {
-  const host = req.headers?.host || 'localhost:3000';
+function normalizeRoute(req) {
+  const host = req.headers?.['x-forwarded-host'] || req.headers?.host || 'localhost:3000';
   const urlObj = new URL(req.url || '/', `http://${host}`);
 
-  const routeParam =
-    (typeof req.query?.__route === 'string' ? req.query.__route : Array.isArray(req.query?.__route) ? req.query.__route[0] : '') ||
-    urlObj.searchParams.get('__route') ||
-    '';
+  const rawQueryRoute = req.query?.__route;
+  const queryRoute = Array.isArray(rawQueryRoute)
+    ? rawQueryRoute.join('/')
+    : typeof rawQueryRoute === 'string'
+    ? rawQueryRoute
+    : '';
+  const routeParam = queryRoute || urlObj.searchParams.get('__route') || '';
 
   if (routeParam) {
     const clean = routeParam.replace(/^\/+/, '');
@@ -64,10 +84,10 @@ function normalizeRoute(req: ApiRequest): { routePath: string; urlObj: URL } {
   return { routePath: urlObj.pathname, urlObj };
 }
 
-function serializeTursoRows(rows: any[]): any[] {
+function serializeTursoRows(rows) {
   return (rows || []).map((row) => {
     if (!row || typeof row !== 'object') return row;
-    const out: Record<string, any> = {};
+    const out = {};
     for (const [k, v] of Object.entries(row)) {
       out[k] = typeof v === 'bigint' ? v.toString() : v;
     }
@@ -75,7 +95,12 @@ function serializeTursoRows(rows: any[]): any[] {
   });
 }
 
-function normalizeGitHubRepo(rawRepo?: string): string {
+async function createTursoHttpClient(url, authToken) {
+  const { createClient } = await import('@libsql/client/http');
+  return createClient({ url, authToken });
+}
+
+function normalizeGitHubRepo(rawRepo) {
   const cleaned = String(rawRepo || '')
     .trim()
     .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
@@ -87,7 +112,7 @@ function normalizeGitHubRepo(rawRepo?: string): string {
   return DEFAULT_GITHUB_REPO;
 }
 
-function normalizeGitHubDbBranch(rawBranch?: string): string {
+function normalizeGitHubDbBranch(rawBranch) {
   const cleaned = String(rawBranch || '').trim();
   if (!cleaned || cleaned === 'main' || cleaned === 'master') {
     return DEFAULT_GITHUB_DB_BRANCH;
@@ -95,8 +120,8 @@ function normalizeGitHubDbBranch(rawBranch?: string): string {
   return cleaned;
 }
 
-function getGitHubHeaders(token?: string): Record<string, string> {
-  const headers: Record<string, string> = {
+function getGitHubHeaders(token) {
+  const headers = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'KarangTarunaManisJaya-VercelSync/2.0',
     'X-GitHub-Api-Version': '2022-11-28',
@@ -107,12 +132,12 @@ function getGitHubHeaders(token?: string): Record<string, string> {
   return headers;
 }
 
-function sanitizeBackupPayload(rawPayload: any): any {
+function sanitizeBackupPayload(rawPayload) {
   const safe = rawPayload && typeof rawPayload === 'object' ? { ...rawPayload } : {};
   if (safe.data && typeof safe.data === 'object') {
-    const dataCopy: Record<string, any> = { ...safe.data };
+    const dataCopy = { ...safe.data };
     if (Array.isArray(dataCopy.kt_users_list_v3)) {
-      dataCopy.kt_users_list_v3 = dataCopy.kt_users_list_v3.map((u: any) =>
+      dataCopy.kt_users_list_v3 = dataCopy.kt_users_list_v3.map((u) =>
         u?.id === 'usr-administrator'
           ? { ...u, password: '', email: 'jalansuci19@gmail.com', isSuperAdmin: true }
           : { ...u, isSuperAdmin: false }
@@ -123,21 +148,38 @@ function sanitizeBackupPayload(rawPayload: any): any {
   return safe;
 }
 
-async function buildTursoSnapshotFromServer(): Promise<{
-  payload: any;
-  counts: Record<string, number>;
-  updatedAt: string | null;
-}> {
+function buildFallbackChatReply(message, context) {
+  const q = String(message || '').trim().toLowerCase();
+  const name = context?.userName ? ` ${context.userName}` : '';
+
+  if (q === 'halo' || q === 'hai' || q.startsWith('halo ') || q.startsWith('hai ')) {
+    return `Halo${name}! Aku Kawan Manis Jaya, asisten portal Karang Taruna Kelurahan Manis Jaya. Ada yang bisa kubantu hari ini?`;
+  }
+  if (q.includes('kta') || q.includes('anggota') || q.includes('daftar')) {
+    return 'Untuk membuat KTA Digital resmi Karang Taruna Manis Jaya, buka menu Data Anggota & KTA di sidebar lalu lengkapi formulir pendaftaran.';
+  }
+  if (q.includes('surat') || q.includes('ttd')) {
+    return 'Pembuatan surat resmi ber-QR Code tersedia di menu Surat Menyurat. Pilih jenis surat, isi tujuan, lalu simpan untuk cetak PDF.';
+  }
+  if (q.includes('aset') || q.includes('pinjam') || q.includes('inventaris')) {
+    return 'Untuk peminjaman sound system, tenda, atau perlengkapan lainnya, silakan cek ketersediaan barang di menu Aset Organisasi.';
+  }
+  if (q.includes('jadwal') || q.includes('agenda')) {
+    return 'Agenda kegiatan pemuda Kelurahan Manis Jaya (RW 01 - RW 05) dapat dilihat langsung pada menu Jadwal Kegiatan.';
+  }
+  return `Terima kasih${name}! Informasi mengenai "${String(message || '').trim()}" terkait layanan pemuda Karang Taruna Kelurahan Manis Jaya dapat diakses melalui menu portal di sebelah kiri.`;
+}
+
+async function buildTursoSnapshotFromServer() {
   const dbUrl = (process.env.TURSO_DATABASE_URL || '').trim();
   const authToken = (process.env.TURSO_AUTH_TOKEN || '').trim();
   if (!dbUrl) {
     throw new Error('TURSO_DATABASE_URL belum diatur di Vercel / server.');
   }
 
-  const { createClient } = await import('@libsql/client');
-  const client = createClient({ url: dbUrl, authToken });
+  const client = await createTursoHttpClient(dbUrl, authToken);
 
-  const parseJsonCol = (row: any) => {
+  const parseJsonCol = (row) => {
     const raw = row?.raw_data || row?.data;
     if (typeof raw === 'string' && raw.trim()) {
       try {
@@ -149,8 +191,8 @@ async function buildTursoSnapshotFromServer(): Promise<{
     return row;
   };
 
-  let orgStateData: Record<string, any> = {};
-  let orgUpdatedAt: string | null = null;
+  let orgStateData = {};
+  let orgUpdatedAt = null;
   let orgUpdatedBy = 'Turso Server Sync';
 
   try {
@@ -158,7 +200,7 @@ async function buildTursoSnapshotFromServer(): Promise<{
       sql: 'SELECT data, updated_at, updated_by FROM org_live_state WHERE id = ? LIMIT 1;',
       args: ['manisjaya_live'],
     });
-    const row = stateRes.rows[0] as any;
+    const row = stateRes.rows[0];
     if (row?.data) {
       orgStateData = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
     }
@@ -166,7 +208,7 @@ async function buildTursoSnapshotFromServer(): Promise<{
     if (row?.updated_by) orgUpdatedBy = String(row.updated_by);
   } catch {}
 
-  const fetchTableRows = async (table: string): Promise<any[]> => {
+  const fetchTableRows = async (table) => {
     try {
       const r = await client.execute(`SELECT * FROM ${table} ORDER BY updated_at DESC;`);
       return serializeTursoRows(r.rows).map(parseJsonCol);
@@ -185,7 +227,7 @@ async function buildTursoSnapshotFromServer(): Promise<{
     fetchTableRows('votings'),
   ]);
 
-  const mergedData: Record<string, any> = {
+  const mergedData = {
     ...orgStateData,
     ...(news.length > 0 || !Array.isArray(orgStateData.kt_news_v1)
       ? { kt_news_v1: news, kt_activities_v1: news }
@@ -223,18 +265,13 @@ async function buildTursoSnapshotFromServer(): Promise<{
   };
 }
 
-async function ensureGitHubBackupBranch(
-  repo: string,
-  branch: string,
-  token: string,
-  defaultBranch = 'main'
-): Promise<{ created: boolean; baseSha: string }> {
+async function ensureGitHubBackupBranch(repo, branch, token, defaultBranch = 'main') {
   const headers = getGitHubHeaders(token);
   const checkRes = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`, {
     headers,
   });
   if (checkRes.ok) {
-    const checkJson: any = await checkRes.json().catch(() => ({}));
+    const checkJson = await checkRes.json().catch(() => ({}));
     return { created: false, baseSha: String(checkJson?.object?.sha || '') };
   }
 
@@ -246,7 +283,7 @@ async function ensureGitHubBackupBranch(
     const errText = await baseRes.text().catch(() => '');
     throw new Error(`Gagal membaca branch utama ${defaultBranch}: HTTP ${baseRes.status} ${errText}`);
   }
-  const baseJson: any = await baseRes.json();
+  const baseJson = await baseRes.json();
   const baseSha = String(baseJson?.object?.sha || '');
   if (!baseSha) {
     throw new Error(`SHA branch ${defaultBranch} tidak ditemukan.`);
@@ -267,7 +304,7 @@ async function ensureGitHubBackupBranch(
   return { created: true, baseSha };
 }
 
-export async function handleApiRequest(req: ApiRequest, res: ServerResponse): Promise<boolean> {
+export async function handleApiRequest(req, res) {
   const { routePath, urlObj } = normalizeRoute(req);
   if (!routePath.startsWith('/api/')) {
     return false;
@@ -316,13 +353,12 @@ export async function handleApiRequest(req: ApiRequest, res: ServerResponse): Pr
         return true;
       }
 
-      const { createClient } = await import('@libsql/client');
-      const client = createClient({ url: dbUrl, authToken });
+      const client = await createTursoHttpClient(dbUrl, authToken);
       const testRes = await client.execute('SELECT 1 as connected;');
       const tablesRes = await client.execute(`
         SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';
       `);
-      const tables = tablesRes.rows.map((r: any) => String(r.name));
+      const tables = tablesRes.rows.map((r) => String(r.name));
       const maskedUrl = dbUrl.replace(/^(libsql:\/\/|https:\/\/)([^@]+@)?/, '$1');
 
       sendJson(res, 200, {
@@ -335,7 +371,7 @@ export async function handleApiRequest(req: ApiRequest, res: ServerResponse): Pr
         message: `Berhasil terhubung ke Turso Database (${maskedUrl})! (${tables.length} tabel aktif)`,
         rows: serializeTursoRows(testRes.rows),
       });
-    } catch (err: any) {
+    } catch (err) {
       sendJson(res, 500, {
         success: false,
         connected: false,
@@ -360,8 +396,7 @@ export async function handleApiRequest(req: ApiRequest, res: ServerResponse): Pr
         return true;
       }
 
-      const { createClient } = await import('@libsql/client');
-      const client = createClient({ url: dbUrl, authToken });
+      const client = await createTursoHttpClient(dbUrl, authToken);
 
       if (Array.isArray(data.statements)) {
         const results = [];
@@ -397,7 +432,7 @@ export async function handleApiRequest(req: ApiRequest, res: ServerResponse): Pr
         rowsAffected: r.rowsAffected,
         lastInsertRowid: r.lastInsertRowid !== undefined ? String(r.lastInsertRowid) : undefined,
       });
-    } catch (err: any) {
+    } catch (err) {
       sendJson(res, 500, {
         success: false,
         message: err?.message || 'Eksekusi Turso gagal',
@@ -451,7 +486,7 @@ export async function handleApiRequest(req: ApiRequest, res: ServerResponse): Pr
           message: 'Akses Administrator ditolak! Kata sandi pemilik tidak valid.',
         });
       }
-    } catch (err: any) {
+    } catch (err) {
       sendJson(res, 400, {
         success: false,
         verified: false,
@@ -466,7 +501,6 @@ export async function handleApiRequest(req: ApiRequest, res: ServerResponse): Pr
     try {
       const data = await readJsonBody(req);
       if (process.env.VERCEL) {
-        // Vercel serverless functions do not share memory across invocations; client blob download handles it cleanly
         sendJson(res, 200, { success: true, stateless: true, downloadUrl: null });
         return true;
       }
@@ -486,7 +520,7 @@ export async function handleApiRequest(req: ApiRequest, res: ServerResponse): Pr
       }
 
       sendJson(res, 200, { success: true, downloadUrl: `/api/download-pdf?token=${token}` });
-    } catch (e: any) {
+    } catch (e) {
       sendJson(res, 500, { error: e?.message || 'Gagal menyiapkan PDF' });
     }
     return true;
@@ -495,7 +529,7 @@ export async function handleApiRequest(req: ApiRequest, res: ServerResponse): Pr
   if (routePath === '/api/download-pdf' && method === 'GET') {
     const token = urlObj.searchParams.get('token');
     if (token && pdfStore.has(token)) {
-      const item = pdfStore.get(token)!;
+      const item = pdfStore.get(token);
       res.statusCode = 200;
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${item.filename}"`);
@@ -512,7 +546,7 @@ export async function handleApiRequest(req: ApiRequest, res: ServerResponse): Pr
 
   // 6. AI Verification Email Generator
   if (routePath === '/api/ai-generate-verification-email' && method === 'POST') {
-    let data: any = {};
+    let data = {};
     try {
       data = await readJsonBody(req);
       const { name, username } = data;
@@ -544,7 +578,7 @@ Format respons dalam JSON valid persis:
             welcomeMessage = parsed.welcomeMessage || '';
             motivationQuote = parsed.motivationQuote || '';
           }
-        } catch (aiErr: any) {
+        } catch (aiErr) {
           console.warn('Gemini generateContent notice:', aiErr?.message);
         }
       }
@@ -605,8 +639,13 @@ Format respons dalam JSON valid persis:
 
       if (smtpUser && smtpPass) {
         try {
-          const nodemailer = await import('nodemailer');
-          const transporter = nodemailer.createTransport(
+          const nodemailerMod = await import('nodemailer');
+          const createTransport =
+            nodemailerMod.createTransport || nodemailerMod.default?.createTransport;
+          if (!createTransport) {
+            throw new Error('Transport email nodemailer tidak tersedia.');
+          }
+          const transporter = createTransport(
             smtpHost && smtpHost !== 'smtp.gmail.com'
               ? {
                   host: smtpHost,
@@ -629,7 +668,7 @@ Format respons dalam JSON valid persis:
           });
           sent = true;
           infoMsg = `Email verifikasi berhasil dikirim via SMTP (${smtpUser}) ke ${to}`;
-        } catch (smtpErr: any) {
+        } catch (smtpErr) {
           lastError = smtpErr?.message || String(smtpErr);
           console.warn('SMTP transport notice:', lastError);
         }
@@ -654,7 +693,7 @@ Format respons dalam JSON valid persis:
             sent = true;
             infoMsg = `Email verifikasi berhasil dikirim via Resend ke ${to}`;
           }
-        } catch (resendErr: any) {
+        } catch (resendErr) {
           console.warn('Resend send notice:', resendErr?.message);
         }
       }
@@ -683,7 +722,7 @@ Format respons dalam JSON valid persis:
           sender: smtpUser || defaultOfficialEmail,
         });
       }
-    } catch (e: any) {
+    } catch (e) {
       sendJson(res, 500, { error: e?.message || 'Gagal mengirim email' });
     }
     return true;
@@ -714,7 +753,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
 3. BAHASA NATURAL, HANGAT & MANUSIAWI:
    - Santun, hangat, tidak kaku, dan tidak seperti robot ensiklopedia.`;
 
-          const contents: any[] = [];
+          const contents = [];
           if (Array.isArray(history) && history.length > 0) {
             const recentHistory = history.slice(-8);
             for (const h of recentHistory) {
@@ -745,19 +784,13 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
           });
 
           replyText = response.text || '';
-        } catch (aiErr: any) {
+        } catch (aiErr) {
           console.warn('Gemini chat generateContent notice:', aiErr?.message);
         }
       }
 
       if (!replyText) {
-        try {
-          const { generateLogicalAnswer } = await import('../../src/utils/aiReasoningEngine');
-          replyText = generateLogicalAnswer(message, context);
-        } catch (engErr) {
-          console.warn('Reasoning engine error:', engErr);
-          replyText = `Pertanyaan Anda mengenai "${message}" memiliki keterkaitan erat dengan tata kelola pemuda di Kelurahan Manis Jaya. Silakan periksa menu terkait di portal atau sampaikan pertanyaan lebih rinci agar saya bantu secara bertahap.`;
-        }
+        replyText = buildFallbackChatReply(message, context);
       }
 
       sendJson(res, 200, { success: true, reply: replyText });
@@ -796,7 +829,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
         return true;
       }
 
-      const repoJson: any = await repoRes.json();
+      const repoJson = await repoRes.json();
       const defaultBranch = String(repoJson?.default_branch || 'main');
       const canWrite = Boolean(token && repoJson?.permissions?.push);
 
@@ -817,7 +850,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
       let mainCommitDate = '';
       let mainCommitMessage = '';
       if (mainCommitRes && mainCommitRes.ok) {
-        const cJson: any = await mainCommitRes.json().catch(() => ({}));
+        const cJson = await mainCommitRes.json().catch(() => ({}));
         mainCommitSha = String(cJson?.sha || '').slice(0, 7);
         mainCommitDate = String(cJson?.commit?.committer?.date || '');
         mainCommitMessage = String(cJson?.commit?.message || '').split('\n')[0];
@@ -828,7 +861,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
       let backupFileSize = 0;
       let backupFileSha = '';
       if (backupFileRes && backupFileRes.ok) {
-        const fJson: any = await backupFileRes.json().catch(() => ({}));
+        const fJson = await backupFileRes.json().catch(() => ({}));
         backupFileExists = true;
         backupFileSize = Number(fJson?.size || 0);
         backupFileSha = String(fJson?.sha || '').slice(0, 7);
@@ -858,7 +891,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
           ? `GITHUB_TOKEN terpasang, namun belum memiliki izin tulis (Contents: Read & Write) ke ${repo}.`
           : `Repository GitHub (${repo}) terbaca. Tambahkan GITHUB_TOKEN di Vercel Environment Variables agar Turso bisa sinkron otomatis ke GitHub.`,
       });
-    } catch (err: any) {
+    } catch (err) {
       sendJson(res, 500, {
         success: false,
         connected: false,
@@ -896,7 +929,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
       const reason = String(body?.reason || 'Sinkronisasi real-time Turso -> GitHub').slice(0, 120);
       const updatedBy = String(body?.updatedBy || 'Sistem Karang Taruna').slice(0, 80);
 
-      let snapshotPayload: any;
+      let snapshotPayload;
       if (body?.fromTursoServer || !body?.payload) {
         const serverSnap = await buildTursoSnapshotFromServer();
         snapshotPayload = serverSnap.payload;
@@ -918,10 +951,10 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
       const headers = getGitHubHeaders(token);
       const contentsUrl = `https://api.github.com/repos/${repo}/contents/${dbFile}`;
 
-      let existingSha: string | undefined;
+      let existingSha;
       const existingRes = await fetch(`${contentsUrl}?ref=${encodeURIComponent(dbBranch)}`, { headers });
       if (existingRes.ok) {
-        const existingJson: any = await existingRes.json().catch(() => ({}));
+        const existingJson = await existingRes.json().catch(() => ({}));
         if (existingJson?.sha) {
           existingSha = String(existingJson.sha);
         }
@@ -941,7 +974,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
         }),
       });
 
-      const putJson: any = await putRes.json().catch(() => ({}));
+      const putJson = await putRes.json().catch(() => ({}));
       if (!putRes.ok) {
         sendJson(res, putRes.status >= 400 && putRes.status < 500 ? putRes.status : 502, {
           success: false,
@@ -974,7 +1007,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
         counts: finalBundle.counts || null,
         message: `Database Turso berhasil disinkronkan real-time ke GitHub (${repo} · branch ${dbBranch})!`,
       });
-    } catch (err: any) {
+    } catch (err) {
       sendJson(res, 500, {
         success: false,
         configured: true,
@@ -994,7 +1027,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
     const token = (process.env.GITHUB_TOKEN || '').trim();
 
     try {
-      let payload: any = null;
+      let payload = null;
       let sha = '';
 
       if (token) {
@@ -1003,7 +1036,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
           { headers: getGitHubHeaders(token) }
         );
         if (apiRes.ok) {
-          const json: any = await apiRes.json();
+          const json = await apiRes.json();
           sha = String(json?.sha || '').slice(0, 7);
           if (json?.content) {
             const decoded = Buffer.from(String(json.content).replace(/\n/g, ''), 'base64').toString('utf-8');
@@ -1043,7 +1076,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
         payload,
         message: `Cadangan database berhasil diambil dari GitHub (${repo} · branch ${dbBranch}).`,
       });
-    } catch (err: any) {
+    } catch (err) {
       sendJson(res, 500, {
         success: false,
         repo,
@@ -1063,19 +1096,18 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
     const dbFile = (process.env.GITHUB_DB_FILE || DEFAULT_GITHUB_DB_FILE).trim();
     const ghToken = (process.env.GITHUB_TOKEN || '').trim();
 
-    let tursoStatus: any = {
+    let tursoStatus = {
       connected: false,
       configured: Boolean(dbUrl && authToken),
       url: dbUrl ? dbUrl.replace(/^(libsql:\/\/|https:\/\/)([^@]+@)?/, '$1') : '',
       tableCount: 0,
-      lastUpdatedAt: null as string | null,
+      lastUpdatedAt: null,
       message: 'Belum dikonfigurasi',
     };
 
     if (dbUrl) {
       try {
-        const { createClient } = await import('@libsql/client');
-        const client = createClient({ url: dbUrl, authToken });
+        const client = await createTursoHttpClient(dbUrl, authToken);
         const [tablesRes, metaRes] = await Promise.all([
           client.execute(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';`),
           client
@@ -1083,16 +1115,16 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
               sql: 'SELECT updated_at FROM org_live_state WHERE id = ? LIMIT 1;',
               args: ['manisjaya_live'],
             })
-            .catch(() => ({ rows: [] as any[] })),
+            .catch(() => ({ rows: [] })),
         ]);
         tursoStatus = {
           ...tursoStatus,
           connected: true,
           tableCount: tablesRes.rows.length,
-          lastUpdatedAt: (metaRes.rows[0] as any)?.updated_at ? String((metaRes.rows[0] as any).updated_at) : null,
+          lastUpdatedAt: metaRes.rows[0]?.updated_at ? String(metaRes.rows[0].updated_at) : null,
           message: `Turso Database aktif (${tablesRes.rows.length} tabel)`,
         };
-      } catch (tErr: any) {
+      } catch (tErr) {
         tursoStatus = {
           ...tursoStatus,
           connected: false,
@@ -1101,7 +1133,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
       }
     }
 
-    let githubStatus: any = {
+    let githubStatus = {
       connected: false,
       hasToken: Boolean(ghToken),
       canWrite: false,
@@ -1119,7 +1151,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
       const headers = getGitHubHeaders(ghToken || undefined);
       const repoRes = await fetch(`https://api.github.com/repos/${repo}`, { headers });
       if (repoRes.ok) {
-        const repoJson: any = await repoRes.json();
+        const repoJson = await repoRes.json();
         const defaultBranch = String(repoJson?.default_branch || 'main');
         const [mainCommitRes, backupFileRes] = await Promise.all([
           fetch(`https://api.github.com/repos/${repo}/commits/${encodeURIComponent(defaultBranch)}`, { headers }).catch(
@@ -1134,7 +1166,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
         let mainCommitSha = '';
         let mainCommitDate = '';
         if (mainCommitRes && mainCommitRes.ok) {
-          const cJson: any = await mainCommitRes.json().catch(() => ({}));
+          const cJson = await mainCommitRes.json().catch(() => ({}));
           mainCommitSha = String(cJson?.sha || '').slice(0, 7);
           mainCommitDate = String(cJson?.commit?.committer?.date || '');
         }
@@ -1159,7 +1191,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
       } else {
         githubStatus.message = `GitHub HTTP ${repoRes.status}`;
       }
-    } catch (gErr: any) {
+    } catch (gErr) {
       githubStatus.message = gErr?.message || 'Gagal memeriksa GitHub';
     }
 
