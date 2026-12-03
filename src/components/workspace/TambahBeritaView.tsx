@@ -48,10 +48,8 @@ import {
 import { ActivityItem } from '../../data/workspaceData';
 import { UserAccount } from '../../types/auth';
 import { compressImage, compressMultipleImages } from '../../utils/imageOptimizer';
-import { uploadToFilebase } from '../../services/filebaseService';
 import {
   extractVideoMetaAndThumbnail,
-  uploadVideoToServerVault,
   saveVideoBlobToIndexedDb,
   saveVideoToPrimaryStorage,
 } from '../../utils/videoManager';
@@ -446,32 +444,23 @@ export const TambahBeritaView: React.FC<TambahBeritaViewProps> = ({
         onToast('Frame video otomatis dijadikan foto sampul liputan!');
       }
 
-      // Simpan ke Server Filebase Vault & IndexedDB agar URL ringan tersimpan di Turso Database Utama
+      // Simpan ke IndexedDB lokal & konversi ringkas untuk sinkronisasi Turso + GitHub
       setIsVideoUploading(true);
-      onToast('Menyimpan video ke Media Vault & menyinkronkan ke Turso...');
+      onToast('Menyimpan video dokumentasi ke memori lokal & Turso...');
 
       try {
         const tempVideoId = `vid_${Date.now()}`;
         const primaryVideoUrl = await saveVideoToPrimaryStorage(file, tempVideoId);
         setVideoUrl(primaryVideoUrl);
         setIsVideoUploading(false);
-        onToast(`Video dokumentasi (${durationSec} detik) berhasil tersimpan & siap disinkronkan ke Turso!`);
+        onToast(`Video dokumentasi (${durationSec} detik) berhasil tersimpan & siap disinkronkan!`);
       } catch (uploadErr) {
-        console.warn('Gagal upload ke media vault, mencoba fallback:', uploadErr);
-        try {
-          const vaultRes = await uploadVideoToServerVault(file);
-          const finalUrl = vaultRes.fileUrl;
-          setVideoUrl(finalUrl);
-          await saveVideoBlobToIndexedDb(finalUrl, file);
-          setIsVideoUploading(false);
-          onToast(`Video (${durationSec}s) berhasil tersimpan.`);
-        } catch {
-          const localKey = `video_${Date.now()}`;
-          await saveVideoBlobToIndexedDb(localKey, file);
-          setVideoUrl(objectUrl);
-          setIsVideoUploading(false);
-          onToast(`Video (${durationSec}s) tersimpan di memori perangkat.`);
-        }
+        console.warn('Video storage fallback notice:', uploadErr);
+        const localKey = `video_${Date.now()}`;
+        await saveVideoBlobToIndexedDb(localKey, file);
+        setVideoUrl(objectUrl);
+        setIsVideoUploading(false);
+        onToast(`Video (${durationSec}s) tersimpan di memori perangkat.`);
       }
     } catch (err: any) {
       setIsVideoChecking(false);
@@ -593,18 +582,6 @@ export const TambahBeritaView: React.FC<TambahBeritaViewProps> = ({
 
     onSaveActivity(newItem, asDraft);
     setCreatedItem(newItem);
-
-    // Arsipkan otomatis ke Filebase S3 / IPFS (console.filebase.com)
-    uploadToFilebase({
-      key: `berita/artikel/${newItem.slug || newItem.id}.json`,
-      name: `${newItem.title}.json`,
-      content: JSON.stringify(newItem, null, 2),
-      contentType: 'application/json',
-      category: 'berita',
-      notes: `Berita: ${newItem.title} (${newItem.date})`,
-    }).catch((fbErr) => {
-      console.warn('Filebase auto-sync notice:', fbErr);
-    });
 
     if (asDraft) {
       onToast(`Draft "${title}" berhasil disimpan!`);

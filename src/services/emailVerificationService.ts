@@ -1,11 +1,9 @@
 /**
  * Layanan Pengiriman Email Verifikasi Resmi Karang Taruna Kelurahan Manis Jaya
- * Mendukung pengiriman melalui Server API (/api/send-verification-email), 
- * Web Relay, dan pencatatan cloud Firestore.
+ * Mendukung pengiriman melalui Server API (/api/send-verification-email),
+ * Web Relay, dan pencatatan real-time Turso Database Utama.
  */
 
-import { doc, setDoc, serverTimestamp, onSnapshot } from 'firebase/firestore';
-import { db } from './firestoreSyncService';
 import { saveVerificationCodeToTurso, fetchVerificationCodeFromTurso } from './tursoService';
 
 export interface SendVerificationEmailParams {
@@ -255,26 +253,6 @@ export async function sendOfficialVerificationEmail(
     channel: 'turso',
   });
 
-  // 1b. Cadangan pasif non-blocking ke Firestore
-  try {
-    const cleanEmailKey = to.toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
-    const docRef = doc(db, 'verification_codes', cleanEmailKey);
-    setDoc(
-      docRef,
-      {
-        email: to,
-        name,
-        username,
-        code,
-        status: 'pending',
-        verified: false,
-        opened: false,
-        createdAt: serverTimestamp(),
-      },
-      { merge: true }
-    ).catch(() => {});
-  } catch {}
-
   // 2. Kirim melalui Server API Backend (/api/send-verification-email) via SMTP / Nodemailer
   try {
     let smtpConfig: any = null;
@@ -303,7 +281,7 @@ export async function sendOfficialVerificationEmail(
     if (response.ok && contentType.toLowerCase().includes('application/json')) {
       const data = await response.json();
       if (data.delivered) {
-        // Tandai status 'sent' di Turso Utama & Firestore backup
+        // Tandai status 'sent' di Turso Utama
         saveVerificationCodeToTurso({
           email: to,
           name,
@@ -312,14 +290,6 @@ export async function sendOfficialVerificationEmail(
           status: 'sent',
           channel: 'smtp',
         }).catch(() => {});
-        try {
-          const cleanEmailKey = to.toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
-          setDoc(
-            doc(db, 'verification_codes', cleanEmailKey),
-            { status: 'sent', sentAt: serverTimestamp(), deliveryChannel: 'smtp' },
-            { merge: true }
-          ).catch(() => {});
-        } catch {}
 
         return {
           success: true,
@@ -421,7 +391,7 @@ export function processIncomingVerificationUrl(): { email: string; code: string;
       const cleanUrl = window.location.pathname + window.location.hash;
       window.history.replaceState({}, document.title, cleanUrl);
 
-      // Tandai dibuka di Firestore dan broadcast ke seluruh tab terbuka
+      // Tandai dibuka di Turso dan broadcast ke seluruh tab terbuka
       markEmailVerificationOpened(email, code);
 
       return {
@@ -456,7 +426,7 @@ export async function markEmailVerificationOpened(email: string, code: string): 
     localStorage.setItem('kt_email_auto_verified', JSON.stringify({ email, code, timestamp }));
   } catch {}
 
-  // Update status ke Turso Database Utama & Firestore Backup
+  // Update status ke Turso Database Utama
   if (email) {
     await saveVerificationCodeToTurso({
       email,
@@ -465,26 +435,11 @@ export async function markEmailVerificationOpened(email: string, code: string): 
       opened: true,
       status: 'verified',
     });
-
-    try {
-      const docRef = doc(db, 'verification_codes', cleanEmailKey(email));
-      setDoc(
-        docRef,
-        {
-          verified: true,
-          opened: true,
-          code,
-          openedAt: serverTimestamp(),
-          status: 'verified',
-        },
-        { merge: true }
-      ).catch(() => {});
-    } catch {}
   }
 }
 
 /**
- * Mendengarkan verifikasi email secara real-time via Firestore snapshot, BroadcastChannel, dan storage event.
+ * Mendengarkan verifikasi email secara real-time via Turso Database, BroadcastChannel, dan storage event.
  * Ketika email dibuka oleh penerima di perangkat/tab manapun, callback dipanggil otomatis dan 6 digit terisi!
  */
 export function listenToEmailVerification(
@@ -493,7 +448,6 @@ export function listenToEmailVerification(
 ): () => void {
   if (!email || typeof window === 'undefined') return () => {};
   const targetEmail = email.trim().toLowerCase();
-  let unsubFirestore: (() => void) | null = null;
   let broadcastChannel: BroadcastChannel | null = null;
 
   // 1. Listen via BroadcastChannel
@@ -522,7 +476,7 @@ export function listenToEmailVerification(
   };
   window.addEventListener('storage', handleStorage);
 
-  // 3. Poll ringan ke Turso Database Utama (bebas kuota Firestore)
+  // 3. Poll real-time ke Turso Database Utama
   let tursoPollStopped = false;
   const checkTursoVerification = async () => {
     if (tursoPollStopped) return;
@@ -531,26 +485,7 @@ export function listenToEmailVerification(
       onVerified(record.code);
     }
   };
-  const tursoInterval = setInterval(checkTursoVerification, 3500);
-
-  // 4. Listen via Firestore Backup Realtime
-  try {
-    const docRef = doc(db, 'verification_codes', cleanEmailKey(targetEmail));
-    unsubFirestore = onSnapshot(
-      docRef,
-      (snap) => {
-        if (snap.exists()) {
-          const data = snap.data();
-          if ((data.verified || data.opened || data.status === 'verified') && data.code) {
-            onVerified(data.code);
-          }
-        }
-      },
-      (err) => {
-        console.warn('Firestore verification listener notice:', err);
-      }
-    );
-  } catch {}
+  const tursoInterval = setInterval(checkTursoVerification, 3000);
 
   return () => {
     tursoPollStopped = true;
@@ -559,11 +494,6 @@ export function listenToEmailVerification(
     if (broadcastChannel) {
       try {
         broadcastChannel.close();
-      } catch {}
-    }
-    if (unsubFirestore) {
-      try {
-        unsubFirestore();
       } catch {}
     }
   };

@@ -12,10 +12,7 @@ import {
   OFFICIAL_SENDER_EMAIL,
   OFFICIAL_SENDER_NAME,
   getVerificationUrl,
-  cleanEmailKey,
 } from './emailVerificationService';
-import { db } from './firestoreSyncService';
-import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { saveVerificationCodeToTurso } from './tursoService';
 
 export interface AIEmailParams {
@@ -299,7 +296,7 @@ export function openAIVerificationLetterInNewTab(content: AIEmailContent): void 
 }
 
 /**
- * Rekam riwayat pengiriman email ke Turso Database Utama & Firestore Backup untuk audit log
+ * Rekam riwayat pengiriman email ke Turso Database Utama untuk audit log
  */
 export async function logAIEmailDispatch(params: {
   to: string;
@@ -319,26 +316,4 @@ export async function logAIEmailDispatch(params: {
     verified: false,
     opened: false,
   });
-
-  try {
-    const key = cleanEmailKey(params.to);
-    const docRef = doc(db, 'verification_codes', key);
-    setDoc(
-      docRef,
-      {
-        email: params.to,
-        name: params.name,
-        username: params.username,
-        code: params.code,
-        status: params.delivered ? 'sent' : 'dispatched_ai',
-        sender: OFFICIAL_SENDER_EMAIL,
-        channel: params.channel,
-        verified: false,
-        opened: false,
-        aiGenerated: true,
-        sentAt: serverTimestamp(),
-      },
-      { merge: true }
-    ).catch(() => {});
-  } catch {}
 }

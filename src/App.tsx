@@ -30,7 +30,6 @@ import { AsetOrganisasiView } from './components/workspace/AsetOrganisasiView';
 import { InventarisAssetView } from './components/workspace/InventarisAssetView';
 import { ArsipKegiatanView } from './components/workspace/ArsipKegiatanView';
 import { DatabaseGoogleDriveView } from './components/workspace/DatabaseGoogleDriveView';
-import { FirebaseConfigModal } from './components/workspace/FirebaseConfigModal';
 import { LoginModal } from './components/auth/LoginModal';
 import { VotingAnggotaSection } from './components/workspace/VotingAnggotaSection';
 import { resolveAssetUrl } from './utils/assetUrl';
@@ -42,20 +41,9 @@ import {
   ActivityItem,
 } from './data/workspaceData';
 import {
-  pushBackupToFirestore,
-  saveNewsToFirestore,
-  deleteNewsFromFirestore,
-  notifyLocalDataChanged,
-  startRealtimeSync,
   auth,
   logoutGoogle,
-  CloudSyncStatus,
-  db,
-} from './services/firestoreSyncService';
-import {
-  saveNewsToFilebase,
-  fetchNewsFromFilebase,
-} from './services/filebaseService';
+} from './services/googleAuthService';
 import {
   saveNewsToTurso,
   deleteNewsFromTurso,
@@ -63,11 +51,16 @@ import {
   startTursoPrimarySync,
   enableTursoAutoSync,
   pushFullStateToTurso,
+  notifyTursoLocalDataChanged,
   withTursoSyncSuppressed,
+  TursoSyncStatus,
 } from './services/tursoService';
-import { pushBackupToCloudflare } from './services/cloudflareBackupService';
+import {
+  pushBackupToGitHub,
+  fetchNewsFromGitHubBackup,
+  startGitHubBackupPolling,
+} from './services/githubDbService';
 import { getRedirectResult } from 'firebase/auth';
-import { collection, getDocs, getDocsFromServer } from 'firebase/firestore';
 import { addNotification } from './services/notificationService';
 import { updatePageSeo, DEFAULT_SEO } from './utils/seoHelper';
 
@@ -157,7 +150,7 @@ function AppContent() {
     return ACTIVITIES_DATA.map(normalizeNewsItem);
   });
 
-  // Direct Turso Database Utama fetch on initial mount (Backup: Filebase & Firestore hanya jika Turso tidak tersedia)
+  // Direct Turso Database Utama fetch on initial mount (Backup: GitHub Database jika Turso tidak tersedia)
   useEffect(() => {
     let isMounted = true;
     const fetchInitialNews = async () => {
@@ -184,47 +177,11 @@ function AppContent() {
         console.debug('Turso initial fetch notice:', tursoErr);
       }
 
-      // 2. BACKUP FALLBACK 1: Ambil dari Filebase Storage jika proxy Turso tidak tersedia
+      // 2. DATABASE CADANGAN (GITHUB): Ambil dari GitHub Backup (branch turso-backup) jika proxy Turso offline
       try {
-        const filebaseNews = await fetchNewsFromFilebase();
-        if (Array.isArray(filebaseNews) && filebaseNews.length > 0 && isMounted) {
-          const list = filebaseNews.map(normalizeNewsItem);
-          setActivities(list);
-          withTursoSyncSuppressed(() => {
-            try {
-              const serialized = JSON.stringify(list);
-              localStorage.setItem('kt_news_v1', serialized);
-              localStorage.setItem('kt_activities_v1', serialized);
-            } catch {}
-          });
-          return;
-        }
-      } catch (fbErr) {
-        console.debug('Filebase backup fetch notice:', fbErr);
-      }
-
-      // 3. BACKUP FALLBACK 2: Ambil dari Cloud Firestore Backup (utamakan server agar cache lokal lama tidak memunculkan berita terhapus)
-      try {
-        const colRef = collection(db, 'organizations', 'manisjaya', 'news');
-        let snap;
-        try {
-          snap = await getDocsFromServer(colRef);
-        } catch {
-          snap = await getDocs(colRef);
-        }
-        if (isMounted) {
-          const list: ActivityItem[] = [];
-          snap.forEach((d) => {
-            const item = d.data() as ActivityItem;
-            if (item && (item.id || d.id)) {
-              list.push(normalizeNewsItem({ ...item, id: item.id || d.id }));
-            }
-          });
-          list.sort((a, b) => {
-            const timeA = (a as any).updatedAt || a.date;
-            const timeB = (b as any).updatedAt || b.date;
-            return String(timeB).localeCompare(String(timeA));
-          });
+        const githubNews = await fetchNewsFromGitHubBackup();
+        if (Array.isArray(githubNews) && isMounted) {
+          const list = githubNews.map(normalizeNewsItem);
           setActivities(list);
           withTursoSyncSuppressed(() => {
             try {
@@ -234,8 +191,8 @@ function AppContent() {
             } catch {}
           });
         }
-      } catch (err) {
-        console.warn('Backup news fetch notice:', err);
+      } catch (ghErr) {
+        console.debug('GitHub backup news fetch notice:', ghErr);
       }
     };
     fetchInitialNews();
@@ -245,7 +202,6 @@ function AppContent() {
   }, []);
   const [selectedActivity, setSelectedActivity] = useState<ActivityItem | null>(null);
   const [showAddNews, setShowAddNews] = useState(false);
-  const [showFirebaseModal, setShowFirebaseModal] = useState(false);
   const [showApkModal, setShowApkModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -258,10 +214,10 @@ function AppContent() {
   });
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>({
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<TursoSyncStatus>({
     state: typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'syncing',
     lastSyncedAt: null,
-    message: 'Menghubungkan ke Turso Database Utama (libSQL)...',
+    message: 'Menghubungkan Turso & GitHub via Vercel...',
     isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
     pendingOfflineCount: 0,
   });
@@ -652,12 +608,9 @@ function AppContent() {
     });
     pushFullStateToTurso(`Tambah berita: ${newAct.title}`, currentUser.name).catch(() => {});
 
-    // 2. DATABASE CADANGAN (BACKUP): Cloudflare, Firestore & Filebase berjalan non-blocking di latar belakang
-    saveNewsToFirestore(newAct).catch(() => {});
-    saveNewsToFilebase(newAct, 'upsert').catch(() => {});
-    pushBackupToFirestore(`Tambah berita: ${newAct.title}`, currentUser.name).catch(() => {});
-    pushBackupToCloudflare(`Tambah berita: ${newAct.title}`, currentUser.name).catch(() => {});
-    notifyLocalDataChanged('Pembaruan Berita Kegiatan');
+    // 2. DATABASE CADANGAN (GITHUB): Cadangkan real-time via Vercel API (/api/github/sync)
+    pushBackupToGitHub(`Tambah berita: ${newAct.title}`, currentUser.name).catch(() => {});
+    notifyTursoLocalDataChanged('Pembaruan Berita Kegiatan');
 
     addNotification({
       title: 'Kegiatan Baru Ditambahkan',
@@ -680,16 +633,9 @@ function AppContent() {
     await deleteNewsFromTurso(id).catch(() => {});
     pushFullStateToTurso('Hapus berita kegiatan', currentUser.name).catch(() => {});
 
-    // 2. DATABASE CADANGAN (BACKUP): Hapus di Cloudflare, Firestore & Filebase di latar belakang
-    deleteNewsFromFirestore(id).catch(() => {});
-    if (updated.length === 0) {
-      saveNewsToFilebase([], 'replace_all').catch(() => {});
-    } else {
-      saveNewsToFilebase({ id }, 'delete').catch(() => {});
-    }
-    pushBackupToFirestore('Hapus berita kegiatan', currentUser.name).catch(() => {});
-    pushBackupToCloudflare('Hapus berita kegiatan', currentUser.name).catch(() => {});
-    notifyLocalDataChanged('Hapus Berita Kegiatan');
+    // 2. DATABASE CADANGAN (GITHUB): Sinkronkan ke GitHub real-time
+    pushBackupToGitHub('Hapus berita kegiatan', currentUser.name).catch(() => {});
+    notifyTursoLocalDataChanged('Hapus Berita Kegiatan');
     setSelectedActivity(null);
     showToast('Berita kegiatan berhasil dihapus.');
   };
@@ -731,12 +677,9 @@ function AppContent() {
     await saveNewsToTurso(updatedAct).catch(() => {});
     pushFullStateToTurso(actionReason, currentUser.name).catch(() => {});
 
-    // 2. DATABASE CADANGAN (BACKUP): Cloudflare, Firestore & Filebase
-    saveNewsToFirestore(updatedAct).catch(() => {});
-    saveNewsToFilebase(updatedAct, 'upsert').catch(() => {});
-    pushBackupToFirestore(actionReason, currentUser.name).catch(() => {});
-    pushBackupToCloudflare(actionReason, currentUser.name).catch(() => {});
-    notifyLocalDataChanged('Pembaruan Arsip Kegiatan');
+    // 2. DATABASE CADANGAN (GITHUB): Sinkronkan ke GitHub
+    pushBackupToGitHub(actionReason, currentUser.name).catch(() => {});
+    notifyTursoLocalDataChanged('Pembaruan Arsip Kegiatan');
 
     if (isNowArchived) {
       showToast(`Kegiatan "${act.title}" berhasil dipindahkan ke Arsip Kegiatan.`);
@@ -797,11 +740,9 @@ function AppContent() {
     }
     pushFullStateToTurso(`Arsipkan ${count} kegiatan lampau`, currentUser.name).catch(() => {});
 
-    // 2. DATABASE CADANGAN (BACKUP): Cloudflare, Firestore & Filebase
-    saveNewsToFilebase(updated, 'replace_all').catch(() => {});
-    pushBackupToFirestore(`Arsipkan ${count} kegiatan lampau`, currentUser.name).catch(() => {});
-    pushBackupToCloudflare(`Arsipkan ${count} kegiatan lampau`, currentUser.name).catch(() => {});
-    notifyLocalDataChanged('Pembaruan Arsip Kegiatan');
+    // 2. DATABASE CADANGAN (GITHUB): Sinkronkan ke GitHub
+    pushBackupToGitHub(`Arsipkan ${count} kegiatan lampau`, currentUser.name).catch(() => {});
+    notifyTursoLocalDataChanged('Pembaruan Arsip Kegiatan');
     showToast(`${count} kegiatan lampau berhasil dipindahkan ke Arsip Kegiatan!`);
   };
 
@@ -856,11 +797,10 @@ function AppContent() {
       .catch(() => {});
   }, []);
 
-  // Sinkronisasi Utama Real-Time dengan Turso Database (libSQL Cloud)
-  // Otomatis beralih ke Cloud Firestore Backup apabila server proxy Turso tidak tersedia (misal pada hosting statis)
+  // Sinkronisasi Real-Time 2 Database (Turso Utama & GitHub Backup) melalui Vercel Serverless API
   useEffect(() => {
-    let firestoreFallbackUnsub: (() => void) | null = null;
-    let firestoreFallbackActive = false;
+    let githubFallbackUnsub: (() => void) | null = null;
+    let githubFallbackActive = false;
 
     const reconcileAndRefreshStateFromStorage = (updatedKeys: string[], isBackupFallback = false) => {
       const isUserAuthenticated =
@@ -872,7 +812,7 @@ function AppContent() {
       if (isUserAuthenticated) {
         showToast(
           isBackupFallback
-            ? 'Data diperbarui dari Cloud Backup (Firestore)!'
+            ? 'Data diperbarui dari Database GitHub (turso-backup)!'
             : 'Data diperbarui dari Turso Database Utama (sinkron lintas perangkat)!'
         );
       }
@@ -914,8 +854,7 @@ function AppContent() {
     enableTursoAutoSync(
       () => currentUserRef.current.name,
       (reason) => {
-        pushBackupToFirestore(reason, currentUserRef.current.name).catch(() => {});
-        pushBackupToCloudflare(reason, currentUserRef.current.name).catch(() => {});
+        pushBackupToGitHub(reason, currentUserRef.current.name).catch(() => {});
       },
       () =>
         Boolean(
@@ -926,16 +865,16 @@ function AppContent() {
         )
     );
 
-    const activateFirestoreBackupFallback = () => {
-      if (firestoreFallbackActive) return;
-      firestoreFallbackActive = true;
-      firestoreFallbackUnsub = startRealtimeSync(
+    const activateGitHubBackupFallback = () => {
+      if (githubFallbackActive) return;
+      githubFallbackActive = true;
+      githubFallbackUnsub = startGitHubBackupPolling(
         (status) => {
           setCloudSyncStatus({
             ...status,
             message:
               status.state === 'connected'
-                ? 'Cloud Backup Aktif (Firestore)'
+                ? 'Database GitHub Aktif (turso-backup)'
                 : status.message,
           });
         },
@@ -947,7 +886,7 @@ function AppContent() {
 
     const unsubscribeTurso = startTursoPrimarySync(
       (status) => {
-        if (!firestoreFallbackActive) {
+        if (!githubFallbackActive) {
           setCloudSyncStatus(status);
         }
       },
@@ -955,33 +894,35 @@ function AppContent() {
         reconcileAndRefreshStateFromStorage(updatedKeys, false);
       },
       3000,
-      activateFirestoreBackupFallback
+      activateGitHubBackupFallback
     );
 
     return () => {
       unsubscribeTurso();
-      if (firestoreFallbackUnsub) {
-        firestoreFallbackUnsub();
+      if (githubFallbackUnsub) {
+        githubFallbackUnsub();
       }
     };
   }, []);
 
   const handleManualCloudSync = async () => {
     try {
-      showToast('Menyinkronkan data ke Turso Database Utama...');
+      showToast('Menyinkronkan data ke Turso Utama & GitHub (Vercel)...');
       const res = await pushFullStateToTurso('Sinkronisasi manual pengguna ke Turso Utama', currentUser.name);
-      // Cadangkan secara non-blocking ke Cloudflare, Firestore & Filebase Backup
-      pushBackupToFirestore('Cadangan sinkronisasi manual', currentUser.name).catch(() => {});
-      pushBackupToCloudflare('Cadangan sinkronisasi manual', currentUser.name).catch(() => {});
-      saveNewsToFilebase(activities, 'replace_all').catch(() => {});
+      const ghRes = await pushBackupToGitHub('Cadangan sinkronisasi manual', currentUser.name).catch(() => ({
+        success: false,
+        message: 'GitHub sync tertunda',
+      }));
 
-      if (res.success) {
-        showToast('Data berhasil disinkronkan ke Turso Database Utama! (Cadangan diperbarui)');
+      if (res.success && ghRes.success) {
+        showToast('Turso Utama & Database GitHub tersinkron real-time!');
+      } else if (res.success) {
+        showToast('Data tersinkron ke Turso Utama! (Cek token GitHub di Vercel jika cadangan tertunda)');
       } else {
         showToast(res.message || 'Sinkronisasi Turso tertunda, data aman di lokal.');
       }
     } catch (err: any) {
-      showToast(`Gagal sinkronisasi Turso: ${err.message}`);
+      showToast(`Gagal sinkronisasi Turso & GitHub: ${err.message}`);
     }
   };
 
@@ -1013,12 +954,9 @@ function AppContent() {
     await saveNewsToTurso(updatedAct).catch(() => {});
     pushFullStateToTurso(`Update warta: ${updatedAct.title}`, currentUser.name).catch(() => {});
 
-    // 2. DATABASE CADANGAN (BACKUP): Cloudflare, Firestore & Filebase
-    saveNewsToFirestore(updatedAct).catch(() => {});
-    saveNewsToFilebase(updatedAct, 'upsert').catch(() => {});
-    pushBackupToFirestore(`Update warta: ${updatedAct.title}`, currentUser.name).catch(() => {});
-    pushBackupToCloudflare(`Update warta: ${updatedAct.title}`, currentUser.name).catch(() => {});
-    notifyLocalDataChanged('Pembaruan Berita Kegiatan');
+    // 2. DATABASE CADANGAN (GITHUB): Sinkronkan ke GitHub
+    pushBackupToGitHub(`Update warta: ${updatedAct.title}`, currentUser.name).catch(() => {});
+    notifyTursoLocalDataChanged('Pembaruan Berita Kegiatan');
     if (customToastMessage) {
       showToast(customToastMessage);
     }
@@ -1043,7 +981,7 @@ function AppContent() {
         onLogout={handleLogout}
         syncStatus={cloudSyncStatus}
         onManualSync={handleManualCloudSync}
-        onOpenFirebaseConfig={isOwnerAdminAccount(currentUser) ? () => setShowFirebaseModal(true) : undefined}
+        onOpenDatabaseCenter={isOwnerAdminAccount(currentUser) ? () => setCurrentTab('database') : undefined}
         onDownloadApk={() => setShowApkModal(true)}
         onNavigateToTab={(tab) => {
           if (isTabAllowedForUser(tab, currentUser)) {
@@ -1077,7 +1015,7 @@ function AppContent() {
             currentUser={currentUser}
             archivedCount={archivedActivitiesCount}
             allowedMenus={isOwnerAdminAccount(currentUser) ? undefined : (currentUser.allowedMenus || [])}
-            onOpenFirebaseConfig={isOwnerAdminAccount(currentUser) ? () => setShowFirebaseModal(true) : undefined}
+            onOpenDatabaseCenter={isOwnerAdminAccount(currentUser) ? () => setCurrentTab('database') : undefined}
             onOpenLoginModal={() => setShowLoginModal(true)}
             onLogout={handleLogout}
             onDownloadApk={() => setShowApkModal(true)}
@@ -1111,11 +1049,11 @@ function AppContent() {
                 archivedCount={archivedActivitiesCount}
                 allowedMenus={isOwnerAdminAccount(currentUser) ? undefined : (currentUser.allowedMenus || [])}
                 onClose={() => setMobileMenuOpen(false)}
-                onOpenFirebaseConfig={
+                onOpenDatabaseCenter={
                   isOwnerAdminAccount(currentUser)
                     ? () => {
                         setMobileMenuOpen(false);
-                        setShowFirebaseModal(true);
+                        setCurrentTab('database');
                       }
                     : undefined
                 }
@@ -1724,13 +1662,6 @@ function AppContent() {
         usersList={usersList}
         canDismiss={true}
         onClose={() => setShowLoginModal(false)}
-      />
-
-      {/* Modal: Kelola Akun & Ganti Database Firebase (khusus pemilik pribadi situs) */}
-      <FirebaseConfigModal
-        isOpen={showFirebaseModal && isOwnerAdminAccount(currentUser)}
-        onClose={() => setShowFirebaseModal(false)}
-        onToast={showToast}
       />
 
       {/* Modal: Download Program APK Android Karang Taruna */}

@@ -32,7 +32,7 @@ import { OfficialSignatureBlock } from './surat/OfficialSignatureBlock';
 import { getDefaultSuratPenandatangan } from '../../utils/memberHelpers';
 import { downloadElementAsPdf, printElementDirectly, openPrintInNewWindow } from '../../utils/pdfExport';
 import { pushFullStateToTurso } from '../../services/tursoService';
-import { pushBackupToFirestore } from '../../services/firestoreSyncService';
+import { pushBackupToGitHub } from '../../services/githubDbService';
 
 export interface LaporanKegiatanItem {
   id: string;
@@ -293,7 +293,7 @@ export const LaporanKegiatanView: React.FC<LaporanKegiatanViewProps> = ({
       localStorage.setItem('kt_laporan_kegiatan_v1', JSON.stringify(updated));
     } catch {}
     pushFullStateToTurso(`Update Laporan Kegiatan: ${editTitle}`).catch(() => {});
-    pushBackupToFirestore(`Update Laporan Kegiatan: ${editTitle}`).catch(() => {});
+    pushBackupToGitHub(`Update Laporan Kegiatan: ${editTitle}`).catch(() => {});
     if (selectedItem.id === editingItem.id) {
       setSelectedItem({
         ...selectedItem,

@@ -32,17 +32,13 @@ import { UserAccount, GUEST_USER, isOwnerAdminAccount } from '../../types/auth';
 import { CreateVotingModal } from './voting/CreateVotingModal';
 import { VotingBeritaAcaraModal } from './voting/VotingBeritaAcaraModal';
 import {
-  pushBackupToFirestore,
-  saveVotingToFirestore,
-  deleteVotingFromFirestore,
-} from '../../services/firestoreSyncService';
-import {
   fetchVotingsFromTurso,
   saveVotingToTurso,
   deleteVotingFromTurso,
   pushFullStateToTurso,
   withTursoSyncSuppressed,
 } from '../../services/tursoService';
+import { pushBackupToGitHub } from '../../services/githubDbService';
 
 function getGuestVoterId(): string {
   try {
@@ -135,7 +131,7 @@ export const VotingAnggotaSection: React.FC<VotingAnggotaSectionProps> = ({
     };
   }, []);
 
-  // Save changes to Turso Primary first, then backup to Cloud Firestore non-blocking
+  // Save changes to Turso Primary first, then backup to GitHub Database non-blocking
   const persistVotings = (newList: VotingItem[], reason: string, updatedItem?: VotingItem) => {
     setVotings(newList);
     try {
@@ -148,11 +144,8 @@ export const VotingAnggotaSection: React.FC<VotingAnggotaSectionProps> = ({
     }
     pushFullStateToTurso(reason, currentUser?.name || 'Pengurus').catch(() => {});
 
-    // 2. DATABASE CADANGAN (BACKUP): Firestore non-blocking
-    if (updatedItem) {
-      saveVotingToFirestore(updatedItem).catch(() => {});
-    }
-    pushBackupToFirestore(reason, currentUser?.name || 'Pengurus').catch(() => {});
+    // 2. DATABASE CADANGAN (GITHUB): non-blocking via Vercel
+    pushBackupToGitHub(reason, currentUser?.name || 'Pengurus').catch(() => {});
   };
 
   // Cast vote for a specific option
@@ -313,7 +306,6 @@ export const VotingAnggotaSection: React.FC<VotingAnggotaSectionProps> = ({
     const nextVotings = votings.filter((v) => v.id !== votingId);
     persistVotings(nextVotings, `Menghapus voting: ${targetVoting.title}`);
     deleteVotingFromTurso(votingId).catch(() => {});
-    deleteVotingFromFirestore(votingId).catch(() => {});
     onToast('Sesi voting berhasil dihapus.');
   };
 

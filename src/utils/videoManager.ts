@@ -2,8 +2,7 @@
  * Manajer Video Dokumentasi Karang Taruna Kelurahan Manis Jaya
  * - Mendukung durasi maksimal 60 detik
  * - Ekstraksi otomatis gambar thumbnail dari frame video
- * - Penyimpanan aman ke server gateway (/filebase_vault/) & cache persisten IndexedDB
- * - Menjamin video tidak hilang, tidak melebihi kuota localStorage, dan muncul di semua tampilan
+ * - Penyimpanan aman di IndexedDB & Data URL ringan untuk sinkronisasi Turso + GitHub
  */
 
 const DB_NAME = 'kt_manisjaya_media';
@@ -82,8 +81,6 @@ export function extractVideoMetaAndThumbnail(
 
     video.onloadedmetadata = () => {
       const duration = Math.round(video.duration || 0);
-
-      // Seek ke detik 0.5 atau 1 untuk mengambil thumbnail frame terbaik
       const seekTime = Math.min(1, duration > 1 ? 1 : 0.2);
       video.currentTime = seekTime;
 
@@ -121,56 +118,6 @@ export function extractVideoMetaAndThumbnail(
 }
 
 /**
- * Unggah berkas video ke Server Filebase Vault (/filebase_vault/video/...)
- * Mengembalikan URL permanen yang aman dan ringan untuk disimpan di Turso Database & LocalStorage
- */
-export async function uploadVideoToServerVault(
-  file: File,
-  videoKeyName?: string
-): Promise<{ fileUrl: string; ipfsCid?: string }> {
-  const cleanBaseName = (videoKeyName || file.name)
-    .replace(/[^a-zA-Z0-9._-]/g, '_')
-    .slice(0, 60);
-  const key = `video/${Date.now()}_${cleanBaseName}`;
-
-  // Baca berkas sebagai Base64
-  const base64Data = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const res = reader.result as string;
-      const base64 = res.split(',')[1] || res;
-      resolve(base64);
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-
-  const response = await fetch('/api/filebase/upload', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      key,
-      content: base64Data,
-      isBase64: true,
-      contentType: file.type || 'video/mp4',
-      category: 'media',
-    }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`Gagal mengunggah video ke server vault (HTTP ${response.status})`);
-  }
-
-  const data = await response.json();
-  const fileUrl = data.fileUrl || `/filebase_vault/${key}`;
-
-  return {
-    fileUrl,
-    ipfsCid: data.ipfsCid,
-  };
-}
-
-/**
  * Ekstrak ID video YouTube untuk rendering player iframe
  */
 export function extractYouTubeVideoId(url: string | undefined | null): string | null {
@@ -182,8 +129,10 @@ export function extractYouTubeVideoId(url: string | undefined | null): string | 
 }
 
 /**
- * Penyimpanan utama video: Simpan ke IndexedDB lokal (0 delay) + Unggah ke Server Filebase Vault (/filebase_vault/...),
- * agar referensi URL ringan dapat disimpan di Turso Database Utama tanpa terpengaruh kuota Firestore.
+ * Penyimpanan utama video:
+ * - Selalu simpan blob ke IndexedDB lokal (0 delay pemutaran).
+ * - Untuk video ringan (<= 512 KB), kembalikan data URI agar ikut tersinkron ke Turso & GitHub.
+ * - Untuk video berukuran lebih besar, gunakan key IndexedDB (`vid_...`) atau sarankan tautan YouTube/HTTPS.
  */
 export async function saveVideoToPrimaryStorage(
   file: File,
@@ -191,67 +140,35 @@ export async function saveVideoToPrimaryStorage(
 ): Promise<string> {
   const cleanId = `vid_${newsId || Date.now()}`;
 
-  // 1. Simpan ke IndexedDB lokal untuk pemutaran instan 0 delay
   await saveVideoBlobToIndexedDb(cleanId, file);
   if (newsId) {
     await saveVideoBlobToIndexedDb(newsId, file);
   }
 
-  // 2. Unggah ke Server Filebase Vault (/api/filebase/upload) sebagai penyimpanan utama media
-  const vaultRes = await uploadVideoToServerVault(file, cleanId);
-  const finalUrl = vaultRes.fileUrl;
-  await saveVideoBlobToIndexedDb(finalUrl, file);
-
-  // 3. Cadangan opsional non-blocking ke Firestore hanya untuk video kecil (< 650 KB)
-  if (file.size <= 650 * 1024) {
-    saveVideoToCloudFirestore(file, newsId).catch(() => {});
+  if (file.size <= 512 * 1024) {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || cleanId));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    return dataUrl;
   }
 
-  return finalUrl;
+  return cleanId;
 }
 
-/**
- * Cadangan / legacy helper: Unggah berkas video ke Cloud Firestore (koleksi media)
- */
-export async function saveVideoToCloudFirestore(
+export async function uploadVideoToServerVault(
   file: File,
-  newsId: string
-): Promise<string> {
-  const cleanId = `vid_${newsId || Date.now()}`;
-
-  // Baca berkas sebagai Base64
-  const base64Data = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const res = reader.result as string;
-      const base64 = res.split(',')[1] || res;
-      resolve(base64);
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-
-  // Simpan ke IndexedDB lokal untuk pemutaran instan 0 delay
-  await saveVideoBlobToIndexedDb(cleanId, file);
-  if (newsId) {
-    await saveVideoBlobToIndexedDb(newsId, file);
-  }
-
-  // Simpan ke Cloud Firestore media collection
-  const { saveMediaToFirestore } = await import('../services/firestoreSyncService');
-  const firestoreUri = await saveMediaToFirestore(
-    cleanId,
-    base64Data,
-    file.type || 'video/mp4',
-    newsId
-  );
-
-  return firestoreUri;
+  videoKeyName?: string
+): Promise<{ fileUrl: string }> {
+  const fileUrl = await saveVideoToPrimaryStorage(file, videoKeyName || `vid_${Date.now()}`);
+  return { fileUrl };
 }
 
 /**
- * Mengubah URL video mentah (firestore:media/..., YouTube, /filebase_vault/, data:, blob:)
- * menjadi URL yang dijamin 100% dapat diputar pada browser saat ini.
+ * Mengubah URL video mentah (YouTube, https://, data:video/, vid_..., blob:)
+ * menjadi URL yang dapat diputar pada browser saat ini.
  */
 export async function resolvePlayableVideoUrl(
   rawUrl: string | undefined | null,
@@ -260,52 +177,23 @@ export async function resolvePlayableVideoUrl(
   if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.trim() === '') return '';
   const trimmed = rawUrl.trim();
 
-  // 1. YouTube link
   if (extractYouTubeVideoId(trimmed)) {
     return trimmed;
   }
 
-  // 2. Direct web URL (https://... or http://...)
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     return trimmed;
   }
 
-  // 3. Preset / Static filebase vault URL
   if (trimmed.startsWith('/filebase_vault/') || trimmed.startsWith('filebase_vault/')) {
     const { resolveAssetUrl } = await import('./assetUrl');
     return resolveAssetUrl(trimmed);
   }
 
-  // 4. Data URL base64
   if (trimmed.startsWith('data:video/')) {
     return trimmed;
   }
 
-  // 5. Firestore Media Reference: firestore:media/{mediaId}
-  if (trimmed.startsWith('firestore:media/')) {
-    const mediaId = trimmed.replace(/^firestore:media\//, '');
-
-    // Cek dulu di cache IndexedDB browser saat ini
-    const cachedBlob = await getVideoBlobFromIndexedDb(mediaId);
-    if (cachedBlob && cachedBlob.size > 0) {
-      return URL.createObjectURL(cachedBlob);
-    }
-    if (newsId) {
-      const newsBlob = await getVideoBlobFromIndexedDb(newsId);
-      if (newsBlob && newsBlob.size > 0) {
-        return URL.createObjectURL(newsBlob);
-      }
-    }
-
-    // Ambil dari Cloud Firestore
-    const { getMediaFromFirestore } = await import('../services/firestoreSyncService');
-    const cloudBlobUrl = await getMediaFromFirestore(mediaId);
-    if (cloudBlobUrl) {
-      return cloudBlobUrl;
-    }
-  }
-
-  // 6. Local IndexedDB fallback jika key berupa ID biasa
   if (trimmed.startsWith('video_') || trimmed.startsWith('vid_')) {
     const cachedBlob = await getVideoBlobFromIndexedDb(trimmed);
     if (cachedBlob && cachedBlob.size > 0) {
@@ -313,21 +201,10 @@ export async function resolvePlayableVideoUrl(
     }
   }
 
-  // 7. Jika ada newsId, coba cari video blob terkait di IndexedDB
   if (newsId) {
     const cached = await getVideoBlobFromIndexedDb(newsId);
     if (cached && cached.size > 0) {
       return URL.createObjectURL(cached);
-    }
-  }
-
-  // 8. Jika blob URL lama yang mungkin sudah expired di tab baru, coba fallback ke Cloud Firestore
-  if (newsId && trimmed.startsWith('blob:')) {
-    const mediaId = `vid_${newsId}`;
-    const { getMediaFromFirestore } = await import('../services/firestoreSyncService');
-    const cloudBlobUrl = await getMediaFromFirestore(mediaId);
-    if (cloudBlobUrl) {
-      return cloudBlobUrl;
     }
   }
 

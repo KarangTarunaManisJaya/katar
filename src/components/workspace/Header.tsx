@@ -25,7 +25,7 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { UserAccount, isOwnerAdminAccount } from '../../types/auth';
 import { WorkspaceTab } from './Sidebar';
-import { CloudSyncStatus } from '../../services/firestoreSyncService';
+import { TursoSyncStatus } from '../../services/tursoService';
 import {
   AppNotification,
   subscribeNotifications,
@@ -47,9 +47,9 @@ interface HeaderProps {
   onLogout?: () => void;
   onNavigateToTab?: (tab: WorkspaceTab) => void;
   searchPlaceholder?: string;
-  syncStatus?: CloudSyncStatus;
+  syncStatus?: TursoSyncStatus;
   onManualSync?: () => void;
-  onOpenFirebaseConfig?: () => void;
+  onOpenDatabaseCenter?: () => void;
   onDownloadApk?: () => void;
   isLoggedIn?: boolean;
 }
@@ -64,7 +64,7 @@ export const Header: React.FC<HeaderProps> = ({
   onNavigateToTab,
   syncStatus,
   onManualSync,
-  onOpenFirebaseConfig,
+  onOpenDatabaseCenter,
   onToggleMobileMenu,
   onDownloadApk,
   isLoggedIn: propIsLoggedIn,
@@ -185,12 +185,12 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right: Cloud Sync Status, Notification with red badge 3 & Administrator profile pill */}
       <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-        {/* Turso Primary Sync Badge */}
+        {/* Turso + GitHub Real-Time Sync Badge */}
         {syncStatus && (
           <div
-            onClick={isLoggedIn && isOwnerAdminAccount(currentUser) ? onOpenFirebaseConfig : undefined}
+            onClick={isLoggedIn && isOwnerAdminAccount(currentUser) ? onOpenDatabaseCenter : undefined}
             className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
-              isLoggedIn && isOwnerAdminAccount(currentUser) && onOpenFirebaseConfig
+              isLoggedIn && isOwnerAdminAccount(currentUser) && onOpenDatabaseCenter
                 ? 'cursor-pointer '
                 : 'cursor-default '
             }${
@@ -204,7 +204,7 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
             title={
               isLoggedIn && isOwnerAdminAccount(currentUser)
-                ? 'Status Turso Database Utama & Kelola Database Backup (Klik untuk membuka)'
+                ? 'Status Koneksi Turso + GitHub via Vercel (Klik untuk membuka Pusat Database)'
                 : 'Status Sinkronisasi Portal Publik Karang Taruna'
             }
           >
@@ -223,13 +223,11 @@ export const Header: React.FC<HeaderProps> = ({
             )}
             <span className="hidden md:inline">
               {syncStatus.state === 'connected'
-                ? syncStatus.message?.includes('Backup') || syncStatus.message?.includes('Firestore')
-                  ? 'Cloud Backup Aktif'
-                  : 'Turso Utama Aktif'
+                ? syncStatus.message?.includes('GitHub')
+                  ? 'GitHub Backup Aktif'
+                  : 'Turso + GitHub Aktif'
                 : syncStatus.state === 'syncing'
-                ? syncStatus.message?.includes('Firestore')
-                  ? 'Menyinkronkan Cloud...'
-                  : 'Menyimpan ke Turso...'
+                ? 'Menyinkronkan Turso...'
                 : syncStatus.pendingOfflineCount > 0
                 ? `Offline (${syncStatus.pendingOfflineCount} perubahan)`
                 : syncStatus.state === 'offline'
@@ -243,7 +241,7 @@ export const Header: React.FC<HeaderProps> = ({
                   onManualSync();
                 }}
                 className="hover:text-emerald-950 p-0.5 rounded cursor-pointer ml-0.5"
-                title="Sinkronkan data ke Turso Database Utama sekarang"
+                title="Sinkronkan Turso Utama & GitHub sekarang"
               >
                 <RefreshCw className={`w-3 h-3 ${syncStatus.state === 'syncing' ? 'animate-spin' : ''}`} />
               </button>
@@ -522,16 +520,17 @@ export const Header: React.FC<HeaderProps> = ({
                   </button>
                 )}
 
-                {isOwnerAdminAccount(currentUser) && onOpenFirebaseConfig && (
+                {isOwnerAdminAccount(currentUser) && (onOpenDatabaseCenter || onNavigateToTab) && (
                   <button
                     onClick={() => {
                       setShowProfileMenu(false);
-                      onOpenFirebaseConfig();
+                      if (onOpenDatabaseCenter) onOpenDatabaseCenter();
+                      else if (onNavigateToTab) onNavigateToTab('database');
                     }}
                     className="w-full text-left px-3 py-2 text-xs font-medium text-emerald-800 hover:bg-emerald-50 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
                   >
                     <Cloud className="w-4 h-4 text-emerald-600" />
-                    <span>Akun & Database Firebase</span>
+                    <span>Database Turso &amp; GitHub</span>
                   </button>
                 )}
 

@@ -22,7 +22,7 @@ import {
   saveLetterToTurso,
   pushFullStateToTurso,
 } from '../../services/tursoService';
-import { pushBackupToFirestore } from '../../services/firestoreSyncService';
+import { pushBackupToGitHub } from '../../services/githubDbService';
 
 interface ProposalsViewProps {
   onToast: (msg: string) => void;
@@ -91,7 +91,7 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ onToast, onBackToH
       localStorage.setItem('kt_proposals_v2', JSON.stringify(updated));
     } catch {}
     pushFullStateToTurso(`Simpan Proposal: ${proposal.judul}`).catch(() => {});
-    pushBackupToFirestore(`Simpan Proposal: ${proposal.judul}`).catch(() => {});
+    pushBackupToGitHub(`Simpan Proposal: ${proposal.judul}`).catch(() => {});
     setFormOpen(false);
     setEditingProposal(null);
     if (detailProposal && detailProposal.id === proposal.id) {
@@ -108,7 +108,7 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({ onToast, onBackToH
         localStorage.setItem('kt_proposals_v2', JSON.stringify(next));
       } catch {}
       pushFullStateToTurso(`Hapus Proposal: ${title}`).catch(() => {});
-      pushBackupToFirestore(`Hapus Proposal: ${title}`).catch(() => {});
+      pushBackupToGitHub(`Hapus Proposal: ${title}`).catch(() => {});
       if (detailProposal?.id === id) setDetailProposal(null);
       onToast(`Proposal "${title}" telah dihapus.`);
     }

@@ -43,17 +43,13 @@ import {
   INITIAL_ASSETS,
 } from '../../data/assetData';
 import {
-  saveAssetToFirestore,
-  deleteAssetFromFirestore,
-  pushBackupToFirestore,
-} from '../../services/firestoreSyncService';
-import {
   fetchAssetsFromTurso,
   saveAssetToTurso,
   deleteAssetFromTurso,
   pushFullStateToTurso,
   withTursoSyncSuppressed,
 } from '../../services/tursoService';
+import { pushBackupToGitHub } from '../../services/githubDbService';
 import { compressImage } from '../../utils/imageOptimizer';
 import { resolveAssetUrl } from '../../utils/assetUrl';
 import { OfficialKopSurat } from './surat/OfficialKopSurat';
@@ -328,9 +324,8 @@ export const InventarisAssetView: React.FC<InventarisAssetViewProps> = ({
       console.warn('Turso asset sync notice:', err);
     }
 
-    // 2. DATABASE CADANGAN (BACKUP): Firestore non-blocking
-    saveAssetToFirestore(finalItem).catch(() => {});
-    pushBackupToFirestore(`Pencatatan aset: ${finalItem.namaAsset}`).catch(() => {});
+    // 2. DATABASE CADANGAN (GITHUB): Cadangkan non-blocking ke GitHub
+    pushBackupToGitHub(`Pencatatan aset: ${finalItem.namaAsset}`).catch(() => {});
   };
 
   // ---------------------------------------------------------------------------
@@ -352,9 +347,8 @@ export const InventarisAssetView: React.FC<InventarisAssetViewProps> = ({
     deleteAssetFromTurso(item.id).catch(() => {});
     pushFullStateToTurso(`Hapus aset: ${item.namaAsset}`).catch(() => {});
 
-    // 2. DATABASE CADANGAN (BACKUP): Hapus di Firestore
-    deleteAssetFromFirestore(item.id).catch(() => {});
-    pushBackupToFirestore(`Hapus aset: ${item.namaAsset}`).catch(() => {});
+    // 2. DATABASE CADANGAN (GITHUB): Perbarui backup GitHub
+    pushBackupToGitHub(`Hapus aset: ${item.namaAsset}`).catch(() => {});
   };
 
   // ---------------------------------------------------------------------------
@@ -368,8 +362,7 @@ export const InventarisAssetView: React.FC<InventarisAssetViewProps> = ({
 
     saveAssetToTurso(updated).catch(() => {});
     pushFullStateToTurso(`Update kondisi ${item.namaAsset}: ${newKondisi}`).catch(() => {});
-    saveAssetToFirestore(updated).catch(() => {});
-    pushBackupToFirestore(`Update kondisi ${item.namaAsset}: ${newKondisi}`).catch(() => {});
+    pushBackupToGitHub(`Update kondisi ${item.namaAsset}: ${newKondisi}`).catch(() => {});
   };
 
   const handleQuickUpdateLokasi = async (item: AssetItem, newLokasi: LokasiAsset) => {
@@ -380,31 +373,25 @@ export const InventarisAssetView: React.FC<InventarisAssetViewProps> = ({
 
     saveAssetToTurso(updated).catch(() => {});
     pushFullStateToTurso(`Update lokasi ${item.namaAsset}: ${newLokasi}`).catch(() => {});
-    saveAssetToFirestore(updated).catch(() => {});
-    pushBackupToFirestore(`Update lokasi ${item.namaAsset}: ${newLokasi}`).catch(() => {});
+    pushBackupToGitHub(`Update lokasi ${item.namaAsset}: ${newLokasi}`).catch(() => {});
   };
 
   // ---------------------------------------------------------------------------
-  // MANUAL SYNC TURSO UTAMA + BACKUP FIRESTORE
+  // MANUAL SYNC TURSO UTAMA + BACKUP GITHUB
   // ---------------------------------------------------------------------------
   const handleManualSync = async () => {
     try {
       setIsFirebaseSyncing(true);
-      onToast('Menyinkronkan data inventaris aset ke Turso Database Utama...');
+      onToast('Menyinkronkan data inventaris aset ke Turso Utama & GitHub...');
 
       for (const item of assets.slice(0, 100)) {
         await saveAssetToTurso(item);
       }
       await pushFullStateToTurso('Sinkronisasi manual seluruh aset inventaris');
-
-      // Cadangkan di latar belakang ke Firestore Backup
-      for (const item of assets.slice(0, 25)) {
-        saveAssetToFirestore(item).catch(() => {});
-      }
-      pushBackupToFirestore('Sinkronisasi manual seluruh aset inventaris').catch(() => {});
+      pushBackupToGitHub('Sinkronisasi manual seluruh aset inventaris').catch(() => {});
 
       setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) + ' WIB');
-      onToast('Seluruh inventaris aset tersinkron ke Turso Database Utama!');
+      onToast('Seluruh inventaris aset tersinkron ke Turso Utama & GitHub!');
     } catch (err) {
       onToast('Sinkronisasi Turso tertunda, data tersimpan aman secara lokal.');
     } finally {

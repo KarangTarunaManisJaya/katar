@@ -20,7 +20,8 @@ import {
 import { OfficialKopSurat } from './OfficialKopSurat';
 import { OfficialSignatureBlock } from './OfficialSignatureBlock';
 import { downloadElementAsPdf, printElementDirectly, openPrintInNewWindow } from '../../../utils/pdfExport';
-import { uploadToFilebase } from '../../../services/filebaseService';
+import { saveLetterToTurso } from '../../../services/tursoService';
+import { pushBackupToGitHub } from '../../../services/githubDbService';
 
 interface CetakSuratModalProps {
   isOpen: boolean;
@@ -99,40 +100,37 @@ export const CetakSuratModal: React.FC<CetakSuratModalProps> = ({
     }
   };
 
-  const [isSavingToFilebase, setIsSavingToFilebase] = useState(false);
+  const [isSavingToCloud, setIsSavingToCloud] = useState(false);
 
-  const handleSaveToFilebase = async () => {
+  const handleSaveToTursoAndGitHub = async () => {
     try {
-      setIsSavingToFilebase(true);
+      setIsSavingToCloud(true);
       const rawNomor = suratKeluar?.nomorSurat || lembarDisposisi?.nomorDisposisi || 'dokumen';
-      const cleanNomor = rawNomor.replace(/[^a-zA-Z0-9_-]/g, '_');
-      const filename = suratKeluar ? `Surat_${cleanNomor}.json` : `Disposisi_${cleanNomor}.json`;
-      const key = `pdf/surat/${filename}`;
-      const docPayload = {
-        title: suratKeluar ? `Surat Dinas: ${suratKeluar.perihal}` : `Lembar Disposisi: ${lembarDisposisi?.nomorDisposisi}`,
-        timestamp: new Date().toISOString(),
-        details: suratKeluar || lembarDisposisi,
-        htmlContent: printDocRef.current?.innerHTML || '',
-      };
+      const nowIso = new Date().toISOString();
 
-      const res = await uploadToFilebase({
-        key,
-        name: filename,
-        content: JSON.stringify(docPayload, null, 2),
-        contentType: 'application/json',
-        category: 'pdf',
-        notes: `Dokumen resmi nomor ${rawNomor} (Akun jalansuci19@gmail.com)`,
+      await saveLetterToTurso({
+        id: suratKeluar?.id || lembarDisposisi?.id || `doc_${Date.now()}`,
+        type: suratKeluar ? 'surat_keluar' : 'disposisi',
+        nomor: rawNomor,
+        perihal: suratKeluar ? suratKeluar.perihal : `Lembar Disposisi ${lembarDisposisi?.nomorDisposisi || ''}`,
+        tanggal: suratKeluar?.tanggalSurat || lembarDisposisi?.tanggalDisposisi || nowIso.slice(0, 10),
+        status: suratKeluar?.status || lembarDisposisi?.status || 'Disimpan',
+        data: suratKeluar || lembarDisposisi,
       });
 
-      if (res.success) {
-        onToast(`Dokumen berhasil disimpan otomatis ke Cloud!`);
-      } else {
-        onToast(res.message);
-      }
+      const ghRes = await pushBackupToGitHub(`Simpan dokumen resmi: ${rawNomor}`, 'Sekretariat').catch(() => ({
+        success: false,
+      }));
+
+      onToast(
+        ghRes.success
+          ? `Dokumen ${rawNomor} berhasil disimpan ke Turso Utama & Database GitHub!`
+          : `Dokumen ${rawNomor} berhasil disimpan ke Turso Utama!`
+      );
     } catch (err: any) {
-      onToast(`Gagal menyimpan ke Cloud: ${err.message}`);
+      onToast(`Gagal menyimpan ke database: ${err.message}`);
     } finally {
-      setIsSavingToFilebase(false);
+      setIsSavingToCloud(false);
     }
   };
 
@@ -164,16 +162,16 @@ export const CetakSuratModal: React.FC<CetakSuratModalProps> = ({
               </button>
             )}
 
-            {/* Tombol Simpan Otomatis ke Cloud */}
+            {/* Tombol Simpan Otomatis ke Turso & GitHub */}
             <button
               type="button"
-              onClick={handleSaveToFilebase}
-              disabled={isSavingToFilebase}
+              onClick={handleSaveToTursoAndGitHub}
+              disabled={isSavingToCloud}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white rounded-lg text-xs font-bold shadow-sm transition-all cursor-pointer"
-              title="Simpan dokumen ini otomatis ke Cloud Karang Taruna"
+              title="Simpan dokumen ini ke Turso Database Utama & cadangan GitHub"
             >
               <Cloud className="w-3.5 h-3.5 text-emerald-100" />
-              <span>{isSavingToFilebase ? 'Menyimpan...' : 'Simpan ke Cloud'}</span>
+              <span>{isSavingToCloud ? 'Menyimpan...' : 'Simpan ke Turso & GitHub'}</span>
             </button>
 
             {/* Tombol Unduh PDF Asli (.pdf) */}

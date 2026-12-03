@@ -35,7 +35,7 @@ import { UserAccount, DEFAULT_USERS, OWNER_ADMIN_EMAIL, verifyAdminPasswordClien
 import { DetailedMember, reconcileUsersAndMembersList } from '../../data/membersData';
 import { BrandLogo } from '../workspace/BrandLogo';
 import { addNotification } from '../../services/notificationService';
-import { auth, logoutGoogle } from '../../services/firestoreSyncService';
+import { auth, logoutGoogle } from '../../services/googleAuthService';
 import {
   sendOfficialVerificationEmail,
   getEmailProviderWebUrl,

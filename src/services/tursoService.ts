@@ -360,7 +360,7 @@ export const testTursoConnection = async (
           return {
             success: false,
             proxyUnavailable: true,
-            message: 'Portal berjalan pada mode statis tanpa server proxy Turso. Menggunakan Cloud Backup (Firestore).',
+            message: 'Portal berjalan pada mode statis tanpa server proxy Vercel/Turso. Menggunakan Database GitHub (Cadangan).',
           };
         }
       } else {
@@ -401,7 +401,7 @@ export const testTursoConnection = async (
         return {
           success: false,
           proxyUnavailable: true,
-          message: 'Server API Turso tidak dapat dijangkau. Menggunakan Cloud Backup (Firestore).',
+          message: 'Server API Turso/Vercel tidak dapat dijangkau. Menggunakan Database GitHub (Cadangan).',
         };
       }
     }
@@ -588,19 +588,11 @@ export const syncAllLocalDataToTurso = async (
 
     // 4. Simpan Aset
     if (onProgress) onProgress('Menyinkronkan inventaris aset organisasi...', 75);
-    let rawAssets = localStorage.getItem('kt_assets_v1');
+    const rawAssets = localStorage.getItem('kt_assets_v1');
     let assetsList: any[] = [];
     if (rawAssets) {
       try {
         assetsList = JSON.parse(rawAssets);
-      } catch {}
-    }
-    if (!assetsList || assetsList.length === 0) {
-      try {
-        const { db } = await import('./firestoreSyncService');
-        const { collection, getDocs } = await import('firebase/firestore');
-        const snap = await getDocs(collection(db, 'organizations', 'manisjaya', 'assets'));
-        snap.forEach((d) => assetsList.push({ id: d.id, ...d.data() }));
       } catch {}
     }
     if (Array.isArray(assetsList) && assetsList.length > 0) {
@@ -639,19 +631,11 @@ export const syncAllLocalDataToTurso = async (
 
     // 5. Simpan Agenda
     if (onProgress) onProgress('Menyinkronkan kalender & agenda kegiatan...', 82);
-    let rawAgenda = localStorage.getItem('kt_agendas_v1') || localStorage.getItem('kt_agenda_v1');
+    const rawAgenda = localStorage.getItem('kt_agendas_v1') || localStorage.getItem('kt_agenda_v1');
     let agendaList: any[] = [];
     if (rawAgenda) {
       try {
         agendaList = JSON.parse(rawAgenda);
-      } catch {}
-    }
-    if (!agendaList || agendaList.length === 0) {
-      try {
-        const { db } = await import('./firestoreSyncService');
-        const { collection, getDocs } = await import('firebase/firestore');
-        const snap = await getDocs(collection(db, 'organizations', 'manisjaya', 'agenda'));
-        snap.forEach((d) => agendaList.push({ id: d.id, ...d.data() }));
       } catch {}
     }
     if (Array.isArray(agendaList) && agendaList.length > 0) {
@@ -688,19 +672,11 @@ export const syncAllLocalDataToTurso = async (
 
     // 6. Simpan Surat Menyurat
     if (onProgress) onProgress('Menyinkronkan arsip surat masuk & keluar...', 88);
-    let rawLetters = localStorage.getItem('kt_surat_items_v2');
+    const rawLetters = localStorage.getItem('kt_surat_items_v2');
     let lettersList: any[] = [];
     if (rawLetters) {
       try {
         lettersList = JSON.parse(rawLetters);
-      } catch {}
-    }
-    if (!lettersList || lettersList.length === 0) {
-      try {
-        const { db } = await import('./firestoreSyncService');
-        const { collection, getDocs } = await import('firebase/firestore');
-        const snap = await getDocs(collection(db, 'organizations', 'manisjaya', 'letters'));
-        snap.forEach((d) => lettersList.push({ id: d.id, ...d.data() }));
       } catch {}
     }
     if (Array.isArray(lettersList) && lettersList.length > 0) {
@@ -744,14 +720,6 @@ export const syncAllLocalDataToTurso = async (
         kasList = JSON.parse(rawKas);
       } catch {}
     }
-    if (!kasList || kasList.length === 0) {
-      try {
-        const { db } = await import('./firestoreSyncService');
-        const { collection, getDocs } = await import('firebase/firestore');
-        const snap = await getDocs(collection(db, 'organizations', 'manisjaya', 'kas'));
-        snap.forEach((d) => kasList.push({ id: d.id, ...d.data() }));
-      } catch {}
-    }
     if (Array.isArray(kasList) && kasList.length > 0) {
       for (const k of kasList) {
         if (k?.id) {
@@ -791,14 +759,6 @@ export const syncAllLocalDataToTurso = async (
     if (rawVotings) {
       try {
         votingsList = JSON.parse(rawVotings);
-      } catch {}
-    }
-    if (!votingsList || votingsList.length === 0) {
-      try {
-        const { db } = await import('./firestoreSyncService');
-        const { collection, getDocs } = await import('firebase/firestore');
-        const snap = await getDocs(collection(db, 'organizations', 'manisjaya', 'votings'));
-        snap.forEach((d) => votingsList.push({ id: d.id, ...d.data() }));
       } catch {}
     }
     if (Array.isArray(votingsList) && votingsList.length > 0) {
@@ -1068,54 +1028,10 @@ export const migrateFirestoreNewsToTurso = async (
     if (onProgress) onProgress('Menyiapkan tabel & indeks Turso Database...', 10);
     await initTursoSchema(client);
 
-    if (onProgress) onProgress('Membaca konten berita dari Cloud Firestore & Cache...', 30);
+    if (onProgress) onProgress('Membaca konten berita dari cadangan lokal & GitHub...', 30);
     const newsMap = new Map<string, any>();
 
-    // 1. Ambil dari Firestore
-    try {
-      const { db } = await import('./firestoreSyncService');
-      const { collection, getDocs, doc, getDoc } = await import('firebase/firestore');
-
-      // Dari subkoleksi news
-      try {
-        const snap = await getDocs(collection(db, 'organizations', 'manisjaya', 'news'));
-        snap.forEach((d) => {
-          const item = d.data();
-          const id = String(item.id || d.id);
-          newsMap.set(id, { ...item, id });
-        });
-      } catch (subErr: any) {
-        console.warn('Subcollection read notice during migration:', subErr);
-      }
-
-      // Dari dokumen agregat live/state
-      try {
-        const liveSnap = await getDoc(doc(db, 'organizations', 'manisjaya', 'live', 'state'));
-        if (liveSnap.exists()) {
-          const liveData = liveSnap.data()?.data;
-          const liveNews = liveData?.kt_news_v1 || liveData?.kt_activities_v1 || [];
-          if (Array.isArray(liveNews)) {
-            liveNews.forEach((item: any) => {
-              if (item?.id) {
-                const id = String(item.id);
-                if (!newsMap.has(id)) {
-                  newsMap.set(id, item);
-                } else {
-                  const existing = newsMap.get(id);
-                  newsMap.set(id, { ...existing, ...item, videoUrl: item.videoUrl || existing.videoUrl });
-                }
-              }
-            });
-          }
-        }
-      } catch (aggErr: any) {
-        console.warn('Aggregate doc read notice during migration:', aggErr);
-      }
-    } catch (fireErr) {
-      console.warn('Firestore import warning:', fireErr);
-    }
-
-    // 2. Gabungkan dengan data lokal jika ada
+    // 1. Ambil dari data lokal jika ada
     try {
       const rawLocal = localStorage.getItem('kt_news_v1');
       if (rawLocal) {
@@ -1124,12 +1040,7 @@ export const migrateFirestoreNewsToTurso = async (
           parsed.forEach((item: any) => {
             if (item?.id) {
               const id = String(item.id);
-              if (!newsMap.has(id)) {
-                newsMap.set(id, item);
-              } else {
-                const existing = newsMap.get(id);
-                newsMap.set(id, { ...existing, ...item, videoUrl: item.videoUrl || existing.videoUrl });
-              }
+              newsMap.set(id, item);
             }
           });
         }
@@ -1140,7 +1051,7 @@ export const migrateFirestoreNewsToTurso = async (
     if (newsList.length === 0) {
       return {
         success: false,
-        message: 'Tidak ada data berita yang ditemukan di Firestore maupun penyimpanan lokal.',
+        message: 'Tidak ada data berita lokal untuk dipindahkan ke Turso.',
         count: 0,
       };
     }
@@ -2626,7 +2537,7 @@ export const startTursoPrimarySync = (
         isInitialTursoResolved = true;
         emitStatus(
           'connected',
-          'Turso Database Utama Aktif (libSQL Cloud) · Lainnya sebagai Backup',
+          'Turso Utama & GitHub Aktif (Real-Time via Vercel)',
           pulled.updatedAt || new Date().toISOString()
         );
         if (pulled.updated && pulled.modifiedKeys.length > 0 && pulled.deviceId !== TURSO_DEVICE_ID) {
@@ -2640,10 +2551,10 @@ export const startTursoPrimarySync = (
     }
   };
 
-  // Polling real-time ke Turso org_live_state dan tabel news untuk sinkronisasi antar perangkat
-  const pollTimer = setInterval(async () => {
+  const checkRemoteUpdates = async () => {
     if (!isMounted || proxyUnavailableFlag) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
 
     const client = getTursoClient();
     if (!client) return;
@@ -2680,7 +2591,16 @@ export const startTursoPrimarySync = (
         onProxyUnavailable?.();
       }
     }
-  }, pollIntervalMs);
+  };
+
+  // Polling real-time ke Turso org_live_state dan tabel news untuk sinkronisasi antar perangkat
+  const pollTimer = setInterval(checkRemoteUpdates, pollIntervalMs);
+
+  const handleVisibilityChange = () => {
+    if (typeof document !== 'undefined' && !document.hidden) {
+      checkRemoteUpdates();
+    }
+  };
 
   bootstrap();
 
@@ -2702,6 +2622,9 @@ export const startTursoPrimarySync = (
 
   window.addEventListener('online', handleOnline);
   window.addEventListener('offline', handleOffline);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  }
 
   return () => {
     isMounted = false;
@@ -2709,6 +2632,9 @@ export const startTursoPrimarySync = (
     clearInterval(pollTimer);
     window.removeEventListener('online', handleOnline);
     window.removeEventListener('offline', handleOffline);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
   };
 };
 
@@ -2749,14 +2675,14 @@ export const enableTursoAutoSync = (
 
     if (tursoOnTriggerBackupRef) {
       if (tursoBackupTimer) clearTimeout(tursoBackupTimer);
-      // Throttle backup ke Firestore/Filebase tiap 12 detik agar tidak boros kuota
+      // Sinkronisasi real-time Turso -> GitHub tiap ~4 detik setelah mutasi agar selalu terbaru
       tursoBackupTimer = setTimeout(() => {
         try {
           if (tursoShouldAutoPushRef()) {
             tursoOnTriggerBackupRef?.(reason);
           }
         } catch {}
-      }, 12000);
+      }, 4000);
     }
   };
 
@@ -2785,6 +2711,13 @@ export const enableTursoAutoSync = (
       scheduleSync(`Pembaruan ${e.key}`);
     }
   });
+};
+
+export const notifyTursoLocalDataChanged = (reason = 'Pembaruan data lokal'): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent('kt_local_data_changed', { detail: { reason } }));
+  } catch {}
 };
 
 

@@ -57,7 +57,7 @@ interface SidebarProps {
   allowedMenus?: WorkspaceTab[];
   onClose?: () => void;
   currentUser?: UserAccount;
-  onOpenFirebaseConfig?: () => void;
+  onOpenDatabaseCenter?: () => void;
   onOpenLoginModal?: () => void;
   onLogout?: () => void;
   onDownloadApk?: () => void;
@@ -71,7 +71,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   allowedMenus,
   onClose,
   currentUser: propCurrentUser,
-  onOpenFirebaseConfig,
+  onOpenDatabaseCenter,
   onOpenLoginModal,
   onLogout,
   onDownloadApk,
@@ -173,7 +173,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   ];
 
   const pengaturanItems = [
-    { id: 'database' as WorkspaceTab, label: 'Database & Google Drive', icon: Database },
+    { id: 'database' as WorkspaceTab, label: 'Database Turso & GitHub', icon: Database },
     { id: 'pengaturan' as WorkspaceTab, label: 'Pengaturan Umum', icon: Settings },
     { id: 'akses' as WorkspaceTab, label: 'Akses Pengguna', icon: ShieldCheck },
   ];
@@ -599,13 +599,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <button
                       onClick={() => {
                         setShowCollapsedMenu(false);
-                        if (onOpenFirebaseConfig) onOpenFirebaseConfig();
+                        if (onOpenDatabaseCenter) onOpenDatabaseCenter();
                         else onSelectTab('database');
                       }}
                       className="w-full text-left px-3 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-xl flex items-center gap-2 transition-colors cursor-pointer"
                     >
                       <Cloud className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>Akun & Database Firebase</span>
+                      <span>Database Turso &amp; GitHub</span>
                     </button>
                   )}
 
@@ -797,7 +797,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {isOwnerAdmin && (
                       <button
                         onClick={() => {
-                          if (onOpenFirebaseConfig) onOpenFirebaseConfig();
+                          if (onOpenDatabaseCenter) onOpenDatabaseCenter();
                           else onSelectTab('database');
                         }}
                         className={`w-full text-left px-2.5 py-1.5 text-xs font-medium rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer ${
@@ -805,10 +805,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             ? 'text-emerald-800 hover:bg-emerald-50'
                             : 'text-emerald-400 hover:bg-emerald-950/40'
                         }`}
-                        title="Akun & Database Firebase"
+                        title="Database Turso & GitHub"
                       >
                         <Cloud className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                        <span className="truncate">Akun & Database Firebase</span>
+                        <span className="truncate">Database Turso &amp; GitHub</span>
                       </button>
                     )}
 
