@@ -614,12 +614,12 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
   // Dynamic SEO Synchronization untuk artikel/kegiatan yang sedang dibuka
   React.useEffect(() => {
     if (activity) {
-      const canonicalArticleUrl = `https://karangtarunamanisjaya.github.io/katar/#berita-${activity.id}`;
+      const canonicalArticleUrl = `https://katar-wxet.vercel.app/#berita-${activity.id}`;
       const articleImg =
         activity.image ||
         (activity.photos && activity.photos.length > 0
           ? activity.photos[0]
-          : 'https://karangtarunamanisjaya.github.io/katar/logo.png?v=2');
+          : 'https://katar-wxet.vercel.app/logo.png?v=2');
       const articleSnippet =
         activity.metaDescription ||
         activity.description ||
@@ -642,7 +642,7 @@ export const ActivityDetailModal: React.FC<ActivityDetailModalProps> = ({
         keywords: articleTags.join(', '),
         tags: articleTags,
         canonicalUrl: canonicalArticleUrl,
-        imageUrl: articleImg.startsWith('/') ? `https://karangtarunamanisjaya.github.io/katar${articleImg}` : articleImg,
+        imageUrl: articleImg.startsWith('/') ? `https://katar-wxet.vercel.app${articleImg}` : articleImg,
         type: 'article',
         articleData: {
           headline: activity.title,

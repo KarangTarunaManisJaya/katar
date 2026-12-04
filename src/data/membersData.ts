@@ -1,5 +1,6 @@
 import { WorkspaceTab } from '../components/workspace/Sidebar';
 import { UserAccount } from '../types/auth';
+import { resolveAssetUrl } from '../utils/assetUrl';
 
 export interface DetailedMember {
   id: string;
@@ -179,4 +180,114 @@ export function reconcileUsersAndMembersList(
 
   return nonAdminUsers;
 }
+
+export type PendingRegistrationStatus = 'Menunggu Persetujuan' | 'Ditolak';
+
+export interface PendingMemberRegistration {
+  id: string;
+  name: string;
+  username: string;
+  password: string;
+  email: string;
+  nik?: string;
+  rw: string;
+  phone?: string;
+  avatarInitials: string;
+  avatar?: string;
+  status: PendingRegistrationStatus;
+  submittedAt: string;
+  emailVerified?: boolean;
+  reviewedAt?: string;
+  reviewedBy?: string;
+  rejectionReason?: string;
+}
+
+export const PENDING_MEMBERS_STORAGE_KEY = 'kt_pending_members_v1';
+
+export function loadPendingRegistrations(): PendingMemberRegistration[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(PENDING_MEMBERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePendingRegistrations(list: PendingMemberRegistration[]): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(PENDING_MEMBERS_STORAGE_KEY, JSON.stringify(list));
+  } catch {}
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('kt_pending_members_updated', { detail: { list } }));
+    } catch {}
+  }
+}
+
+export function normalizeRwLabel(rw?: string): string {
+  const raw = String(rw || '').trim();
+  const match = raw.match(/RW\s*0?(\d+)/i);
+  if (match) {
+    return `RW ${match[1].padStart(2, '0')}`;
+  }
+  return raw || 'RW 01';
+}
+
+export function pendingRegistrationToMember(
+  reg: PendingMemberRegistration,
+  existingMembers: DetailedMember[] = []
+): DetailedMember {
+  let nextNum = existingMembers.length + 1;
+  const usedNos = new Set(existingMembers.map((m) => String(m.noAnggota || '').toUpperCase()));
+  let candidateNo = `KT-${String(nextNum).padStart(3, '0')}`;
+  while (usedNos.has(candidateNo)) {
+    nextNum += 1;
+    candidateNo = `KT-${String(nextNum).padStart(3, '0')}`;
+  }
+
+  const cleanName = String(reg.name || '').trim() || 'Anggota Baru';
+  const cleanRw = normalizeRwLabel(reg.rw);
+  const joinDate = new Date().toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  return {
+    id: reg.id.startsWith('m-') ? reg.id : `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    noAnggota: candidateNo,
+    nik: reg.nik || '',
+    name: cleanName,
+    nickname: cleanName.split(/\s+/)[0] || cleanName,
+    jabatan: 'Anggota',
+    divisi: 'Umum',
+    rw: cleanRw,
+    phone: reg.phone || '-',
+    email: reg.email || '',
+    status: 'Aktif',
+    joinDate,
+    birthPlace: 'Tangerang',
+    birthDate: '2000-01-01',
+    gender: 'Laki-laki',
+    address: `${cleanRw}, Kelurahan Manis Jaya, Tangerang`,
+    education: 'SMA / SMK / MA',
+    job: 'Lainnya',
+    company: '-',
+    skills: 'Kepemudaan',
+    interests: 'Sosial',
+    emergencyContact: '-',
+    avatar: reg.avatar || resolveAssetUrl('/src/assets/images/ahmad_fauzi_portrait_1790646239274.jpg'),
+    period: '2024 - 2027',
+    username: String(reg.username || '').trim().toLowerCase(),
+    password: reg.password || 'karangtaruna',
+    isSuperAdmin: false,
+    allowedMenus: ['beranda', 'ringkasan', 'arsip_kegiatan', 'jadwal', 'berita', 'voting'],
+    lastLogin: 'Belum pernah login',
+  };
+}
+
 

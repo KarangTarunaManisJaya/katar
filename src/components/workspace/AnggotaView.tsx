@@ -56,6 +56,10 @@ import {
   INITIAL_MEMBERS,
   EMPTY_MEMBER,
   memberToUserAccount,
+  PendingMemberRegistration,
+  loadPendingRegistrations,
+  savePendingRegistrations,
+  pendingRegistrationToMember,
 } from '../../data/membersData';
 import { resolveAssetUrl } from '../../utils/assetUrl';
 import { OfficialKopSurat } from './surat/OfficialKopSurat';
@@ -63,7 +67,14 @@ import { OfficialSignatureBlock } from './surat/OfficialSignatureBlock';
 import { downloadElementAsPdf, printElementDirectly } from '../../utils/pdfExport';
 import { getDefaultSuratPenandatangan } from '../../utils/memberHelpers';
 import { DigitalSignatureModal } from './common/DigitalSignatureModal';
-import { fetchMembersFromTurso, saveMemberToTurso } from '../../services/tursoService';
+import {
+  fetchMembersFromTurso,
+  saveMemberToTurso,
+  pushFullStateToTurso,
+  notifyTursoLocalDataChanged,
+} from '../../services/tursoService';
+import { pushBackupToGitHub } from '../../services/githubDbService';
+import { addNotification } from '../../services/notificationService';
 
 export type { DetailedMember } from '../../data/membersData';
 
@@ -151,18 +162,31 @@ export const AnggotaView: React.FC<AnggotaViewProps> = ({
           if (Array.isArray(parsed)) setMembers(parsed);
         }
       } catch (e) {}
+      setPendingRegistrations(loadPendingRegistrations());
     };
     window.addEventListener('kt_database_restored', handleRemoteRefresh);
     window.addEventListener('kt_cloud_sync_update', handleRemoteRefresh);
+    window.addEventListener('kt_pending_members_updated', handleRemoteRefresh);
     return () => {
       mounted = false;
       window.removeEventListener('kt_database_restored', handleRemoteRefresh);
       window.removeEventListener('kt_cloud_sync_update', handleRemoteRefresh);
+      window.removeEventListener('kt_pending_members_updated', handleRemoteRefresh);
     };
   }, []);
 
-  // Top sub-view mode: 'direktori' (Data & KTA) OR 'akses_sandi' (Akses Pengguna & Kata Sandi Anggota)
-  const [mainViewMode, setMainViewMode] = useState<'direktori' | 'akses_sandi'>('direktori');
+  // Pending registrations queue (Persetujuan Anggota)
+  const [pendingRegistrations, setPendingRegistrations] = useState<PendingMemberRegistration[]>(() =>
+    loadPendingRegistrations()
+  );
+  const [pendingFilter, setPendingFilter] = useState<'semua' | 'Menunggu Persetujuan' | 'Ditolak'>('semua');
+  const [pendingSearch, setPendingSearch] = useState('');
+  const [rejectingTarget, setRejectingTarget] = useState<PendingMemberRegistration | null>(null);
+  const [rejectReasonInput, setRejectReasonInput] = useState('');
+  const [isProcessingApprovalId, setIsProcessingApprovalId] = useState<string | null>(null);
+
+  // Top sub-view mode: 'direktori' (Data & KTA) | 'persetujuan' (Persetujuan Anggota) | 'akses_sandi'
+  const [mainViewMode, setMainViewMode] = useState<'direktori' | 'persetujuan' | 'akses_sandi'>('direktori');
 
   const [selectedMember, setSelectedMember] = useState<DetailedMember>(members[0] || EMPTY_MEMBER);
   const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
@@ -599,6 +623,168 @@ export const AnggotaView: React.FC<AnggotaViewProps> = ({
   const activeCount = members.filter((m) => m.status === 'Aktif').length;
   const pengurusCount = members.filter((m) => m.jabatan !== 'Anggota').length;
   const superAdminCount = members.filter((m) => m.isSuperAdmin).length;
+  const pendingWaitingCount = pendingRegistrations.filter((p) => p.status === 'Menunggu Persetujuan').length;
+  const pendingRejectedCount = pendingRegistrations.filter((p) => p.status === 'Ditolak').length;
+
+  const filteredPendingRegistrations = pendingRegistrations.filter((p) => {
+    const matchStatus = pendingFilter === 'semua' || p.status === pendingFilter;
+    const q = pendingSearch.trim().toLowerCase();
+    const matchQuery =
+      !q ||
+      (p.name || '').toLowerCase().includes(q) ||
+      (p.username || '').toLowerCase().includes(q) ||
+      (p.email || '').toLowerCase().includes(q) ||
+      (p.nik || '').toLowerCase().includes(q) ||
+      (p.rw || '').toLowerCase().includes(q);
+    return matchStatus && matchQuery;
+  });
+
+  const handleApprovePending = async (reg: PendingMemberRegistration) => {
+    setIsProcessingApprovalId(reg.id);
+    try {
+      const cleanUsername = String(reg.username || '').trim().toLowerCase();
+      const cleanEmail = String(reg.email || '').trim().toLowerCase();
+      const newMember = pendingRegistrationToMember(reg, members);
+
+      const existsIdx = members.findIndex(
+        (m) =>
+          (m.username || '').toLowerCase() === cleanUsername ||
+          (cleanEmail && (m.email || '').toLowerCase() === cleanEmail)
+      );
+
+      let updatedMembers: DetailedMember[];
+      let savedMember: DetailedMember;
+      if (existsIdx >= 0) {
+        savedMember = {
+          ...members[existsIdx],
+          name: newMember.name,
+          email: newMember.email,
+          nik: newMember.nik || members[existsIdx].nik,
+          rw: newMember.rw,
+          phone: newMember.phone || members[existsIdx].phone,
+          username: newMember.username,
+          password: newMember.password,
+          status: 'Aktif',
+          isSuperAdmin: false,
+        };
+        updatedMembers = members.map((m, idx) => (idx === existsIdx ? savedMember : m));
+      } else {
+        savedMember = newMember;
+        updatedMembers = [savedMember, ...members];
+      }
+
+      saveMembersList(updatedMembers);
+
+      const remainingPending = pendingRegistrations.filter((p) => p.id !== reg.id);
+      setPendingRegistrations(remainingPending);
+      savePendingRegistrations(remainingPending);
+      handleSelectMember(savedMember);
+
+      notifyTursoLocalDataChanged(`Tambah anggota disetujui: ${savedMember.name}`);
+      await saveMemberToTurso(savedMember).catch(() => false);
+      await pushFullStateToTurso(
+        `Tambah anggota disetujui: ${savedMember.name}`,
+        currentUser?.name || 'Pengurus'
+      ).catch(() => {});
+      await pushBackupToGitHub(
+        `Tambah anggota disetujui: ${savedMember.name}`,
+        currentUser?.name || 'Pengurus'
+      ).catch(() => {});
+
+      addNotification({
+        title: 'Anggota Baru Disetujui',
+        message: `${savedMember.name} (@${savedMember.username}) telah disetujui dan resmi masuk ke Data Anggota (${savedMember.noAnggota}).`,
+        type: 'anggota',
+        linkTab: 'anggota',
+        actionLabel: 'Lihat Anggota',
+      });
+
+      onToast(
+        `${savedMember.name} (@${savedMember.username}) disetujui, masuk ke Data Anggota (${savedMember.noAnggota}), dan kini dapat login!`
+      );
+    } finally {
+      setIsProcessingApprovalId(null);
+    }
+  };
+
+  const handleRejectPending = async (reg: PendingMemberRegistration, reason?: string) => {
+    setIsProcessingApprovalId(reg.id);
+    try {
+      const cleanUsername = String(reg.username || '').trim().toLowerCase();
+      const cleanEmail = String(reg.email || '').trim().toLowerCase();
+
+      const updatedPending: PendingMemberRegistration[] = pendingRegistrations.map((p) =>
+        p.id === reg.id
+          ? {
+              ...p,
+              status: 'Ditolak',
+              reviewedAt: new Date().toISOString(),
+              reviewedBy: currentUser?.name || 'Pengurus',
+              rejectionReason: reason?.trim() || 'Pendaftaran tidak disetujui pengurus',
+            }
+          : p
+      );
+
+      setPendingRegistrations(updatedPending);
+      savePendingRegistrations(updatedPending);
+
+      // Pastikan akun yang ditolak tidak masuk ke daftar anggota aktif
+      const filteredMembersAfterReject = members.filter(
+        (m) =>
+          (m.username || '').toLowerCase() !== cleanUsername &&
+          (!cleanEmail || (m.email || '').toLowerCase() !== cleanEmail)
+      );
+      if (filteredMembersAfterReject.length !== members.length) {
+        saveMembersList(filteredMembersAfterReject);
+      }
+
+      notifyTursoLocalDataChanged(`Update penolakan pendaftaran: ${reg.name}`);
+      await pushFullStateToTurso(
+        `Update penolakan pendaftaran anggota: ${reg.name}`,
+        currentUser?.name || 'Pengurus'
+      ).catch(() => {});
+      await pushBackupToGitHub(
+        `Update penolakan pendaftaran anggota: ${reg.name}`,
+        currentUser?.name || 'Pengurus'
+      ).catch(() => {});
+
+      addNotification({
+        title: 'Pendaftaran Anggota Ditolak',
+        message: `Pendaftaran ${reg.name} (@${reg.username}) tidak disetujui sehingga akun tersebut tidak dapat login.`,
+        type: 'anggota',
+        linkTab: 'anggota',
+      });
+
+      onToast(`Pendaftaran ${reg.name} (@${reg.username}) tidak disetujui. Akun tidak dapat login.`);
+      setRejectingTarget(null);
+      setRejectReasonInput('');
+    } finally {
+      setIsProcessingApprovalId(null);
+    }
+  };
+
+  const handleDeletePendingRecord = async (reg: PendingMemberRegistration) => {
+    setIsProcessingApprovalId(reg.id);
+    try {
+      const remaining = pendingRegistrations.filter((p) => p.id !== reg.id);
+      setPendingRegistrations(remaining);
+      savePendingRegistrations(remaining);
+
+      notifyTursoLocalDataChanged(`Hapus riwayat pendaftaran: ${reg.name}`);
+      await pushFullStateToTurso(
+        `Hapus riwayat pendaftaran anggota: ${reg.name}`,
+        currentUser?.name || 'Pengurus'
+      ).catch(() => {});
+      await pushBackupToGitHub(
+        `Hapus riwayat pendaftaran anggota: ${reg.name}`,
+        currentUser?.name || 'Pengurus'
+      ).catch(() => {});
+
+      onToast(`Riwayat pendaftaran ${reg.name} berhasil dihapus.`);
+    } finally {
+      setIsProcessingApprovalId(null);
+    }
+  };
 
   const handleResetFilters = () => {
     setSearchQuery('');
@@ -809,11 +995,11 @@ export const AnggotaView: React.FC<AnggotaViewProps> = ({
           </div>
         </div>
 
-        {/* SUB-VIEW MODE TABS (Directly satisfies "form Akses Pengguna & Kata Sandi Anggota ada di form anggota") */}
+        {/* SUB-VIEW MODE TABS */}
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
           <button
             onClick={() => setMainViewMode('direktori')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               mainViewMode === 'direktori'
                 ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
@@ -830,10 +1016,35 @@ export const AnggotaView: React.FC<AnggotaViewProps> = ({
             </span>
           </button>
 
+          <button
+            onClick={() => setMainViewMode('persetujuan')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              mainViewMode === 'persetujuan'
+                ? 'bg-amber-600 text-white shadow-sm shadow-amber-600/30'
+                : pendingWaitingCount > 0
+                ? 'bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
+            }`}
+          >
+            <UserCheck className="w-4 h-4" />
+            <span>Persetujuan Anggota</span>
+            <span
+              className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
+                mainViewMode === 'persetujuan'
+                  ? 'bg-amber-500 text-white'
+                  : pendingWaitingCount > 0
+                  ? 'bg-amber-500 text-white'
+                  : 'bg-slate-200 text-slate-700'
+              }`}
+            >
+              {pendingWaitingCount} Menunggu
+            </span>
+          </button>
+
           {isOwnerAdmin && (
             <button
               onClick={() => setMainViewMode('akses_sandi')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 mainViewMode === 'akses_sandi'
                   ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30 ring-1 ring-blue-400'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
@@ -852,6 +1063,33 @@ export const AnggotaView: React.FC<AnggotaViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Banner Alert Jika Ada Pendaftar Baru Menunggu Persetujuan */}
+      {pendingWaitingCount > 0 && mainViewMode !== 'persetujuan' && (
+        <div className="bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 border border-amber-300/90 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs animate-fadeIn">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+              <Clock className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs sm:text-sm font-extrabold text-amber-950">
+                Ada {pendingWaitingCount} pendaftar pengguna baru menunggu persetujuan anggota
+              </p>
+              <p className="text-[11px] text-amber-800">
+                Setujui agar pendaftar masuk ke Data Anggota &amp; bisa login, atau tolak jika tidak disetujui.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMainViewMode('persetujuan')}
+            className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all shrink-0 cursor-pointer flex items-center gap-1.5"
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            <span>Tinjau Persetujuan ({pendingWaitingCount})</span>
+          </button>
+        </div>
+      )}
 
       {/* --------------------------------------------------------------------- */}
       {/* 2. STATS CARDS */}
@@ -1764,6 +2002,294 @@ export const AnggotaView: React.FC<AnggotaViewProps> = ({
                   </div>
                 </>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* --------------------------------------------------------------------- */}
+      {/* 3B. VIEW MODE: PERSETUJUAN ANGGOTA (Pendaftaran Pengguna Baru)        */}
+      {/* --------------------------------------------------------------------- */}
+      {mainViewMode === 'persetujuan' && (
+        <div className="space-y-4 animate-fadeIn">
+          {/* Header Banner */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-slate-900 via-[#153457] to-[#0f3d64] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-md">
+            <div className="flex items-start sm:items-center gap-3.5">
+              <div className="w-11 h-11 rounded-2xl bg-amber-500/20 text-amber-300 flex items-center justify-center shrink-0 border border-amber-400/30">
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-black text-sm sm:text-base text-white">
+                  Persetujuan Pendaftaran Anggota Baru
+                </h3>
+                <p className="text-xs text-blue-200/90 mt-0.5 leading-relaxed">
+                  Pengguna baru yang mendaftar masuk ke daftar ini terlebih dahulu. Klik <strong>Setujui</strong> agar masuk ke Data Anggota &amp; bisa login, atau <strong>Tolak</strong> agar tidak bisa login.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 text-xs">
+              <span className="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/30 text-amber-200 font-bold">
+                {pendingWaitingCount} Menunggu
+              </span>
+              <span className="px-3 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/30 text-rose-200 font-bold">
+                {pendingRejectedCount} Ditolak
+              </span>
+            </div>
+          </div>
+
+          {/* Search & Status Filter */}
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div className="relative w-full sm:w-80">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={pendingSearch}
+                onChange={(e) => setPendingSearch(e.target.value)}
+                placeholder="Cari pendaftar (nama, @username, email, NIK, RW)..."
+                className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
+              {(['semua', 'Menunggu Persetujuan', 'Ditolak'] as const).map((statusTab) => (
+                <button
+                  key={statusTab}
+                  type="button"
+                  onClick={() => setPendingFilter(statusTab)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    pendingFilter === statusTab
+                      ? statusTab === 'Ditolak'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : statusTab === 'Menunggu Persetujuan'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {statusTab === 'semua'
+                    ? `Semua (${pendingRegistrations.length})`
+                    : statusTab === 'Menunggu Persetujuan'
+                    ? `Menunggu (${pendingWaitingCount})`
+                    : `Ditolak (${pendingRejectedCount})`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* List / Table of Pending Registrations */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
+            {filteredPendingRegistrations.length === 0 ? (
+              <div className="p-12 text-center space-y-3">
+                <div className="w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                  <UserCheck className="w-7 h-7" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-sm text-slate-800">
+                    {pendingRegistrations.length === 0
+                      ? 'Belum Ada Pendaftaran Pengguna Baru'
+                      : 'Tidak Ada Pendaftar Sesuai Filter'}
+                  </h4>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
+                    Setiap pemuda/pengurus yang mendaftar lewat tombol <strong>Daftar User Baru</strong> akan muncul di halaman ini untuk disetujui atau ditolak.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {filteredPendingRegistrations.map((reg) => {
+                  const isBusy = isProcessingApprovalId === reg.id;
+                  const isRejected = reg.status === 'Ditolak';
+                  const submittedLabel = (() => {
+                    try {
+                      return new Date(reg.submittedAt).toLocaleString('id-ID', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+                    } catch {
+                      return reg.submittedAt;
+                    }
+                  })();
+
+                  return (
+                    <div
+                      key={reg.id}
+                      className={`p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
+                        isRejected ? 'bg-rose-50/30' : 'hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        <div
+                          className={`w-11 h-11 rounded-2xl flex items-center justify-center font-black text-sm shrink-0 border ${
+                            isRejected
+                              ? 'bg-rose-100 text-rose-700 border-rose-200'
+                              : 'bg-amber-100 text-amber-800 border-amber-200'
+                          }`}
+                        >
+                          {reg.avatarInitials || 'KT'}
+                        </div>
+
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="font-extrabold text-sm text-slate-900 leading-tight">{reg.name}</h4>
+                            <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-100">
+                              @{reg.username}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                                isRejected
+                                  ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                  : 'bg-amber-100 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              {isRejected ? <Ban className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                              <span>{reg.status}</span>
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                            {reg.email && (
+                              <span className="inline-flex items-center gap-1">
+                                <Mail className="w-3.5 h-3.5 text-slate-400" />
+                                <span className="font-mono">{reg.email}</span>
+                              </span>
+                            )}
+                            {reg.phone && (
+                              <span className="inline-flex items-center gap-1">
+                                <Phone className="w-3.5 h-3.5 text-slate-400" />
+                                <span className="font-mono">{reg.phone}</span>
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                              <span className="font-semibold">{reg.rw}</span>
+                            </span>
+                            {reg.nik && (
+                              <span className="inline-flex items-center gap-1 font-mono text-slate-500">
+                                NIK: {reg.nik}
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="text-[10.5px] text-slate-400">
+                            Diajukan: {submittedLabel}
+                            {isRejected && reg.rejectionReason && (
+                              <span className="text-rose-600 font-semibold ml-2">
+                                · Alasan: {reg.rejectionReason} ({reg.reviewedBy || 'Pengurus'})
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleApprovePending(reg)}
+                          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>{isRejected ? 'Setujui Ulang ke Anggota' : 'Setujui Masuk Anggota'}</span>
+                        </button>
+
+                        {!isRejected ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setRejectingTarget(reg);
+                              setRejectReasonInput('');
+                            }}
+                            className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                            <span>Tolak (Tidak Setuju)</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDeletePendingRecord(reg)}
+                            className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+                            title="Hapus dari riwayat pendaftaran"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Hapus</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Tolak Pendaftaran Anggota */}
+      {rejectingTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white rounded-3xl max-w-md w-full border border-slate-200 shadow-2xl p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                  <Ban className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900">
+                    Tolak Pendaftaran Anggota?
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {rejectingTarget.name} (@{rejectingTarget.username})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRejectingTarget(null)}
+                className="text-slate-400 hover:text-slate-700 font-bold cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 leading-relaxed">
+              Pendaftar yang <strong>tidak disetujui</strong> tidak akan dimasukkan ke Data Anggota dan <strong>tidak dapat login</strong> ke aplikasi.
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Alasan Penolakan (Opsional)
+              </label>
+              <textarea
+                rows={2}
+                value={rejectReasonInput}
+                onChange={(e) => setRejectReasonInput(e.target.value)}
+                placeholder="Contoh: Belum berdomisili di Kelurahan Manis Jaya / data belum lengkap"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-rose-500/20 resize-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setRejectingTarget(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isProcessingApprovalId === rejectingTarget.id}
+                onClick={() => handleRejectPending(rejectingTarget, rejectReasonInput)}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+              >
+                Konfirmasi Tidak Setuju
+              </button>
             </div>
           </div>
         </div>

@@ -34,7 +34,12 @@ import { LoginModal } from './components/auth/LoginModal';
 import { VotingAnggotaSection } from './components/workspace/VotingAnggotaSection';
 import { resolveAssetUrl } from './utils/assetUrl';
 import { DEFAULT_USERS, UserAccount, GUEST_USER, OWNER_ADMIN_EMAIL, isOwnerAdminAccount } from './types/auth';
-import { DetailedMember, reconcileUsersAndMembersList } from './data/membersData';
+import {
+  DetailedMember,
+  reconcileUsersAndMembersList,
+  PendingMemberRegistration,
+  loadPendingRegistrations,
+} from './data/membersData';
 import { Lock, ArrowLeft, Image as ImageIcon } from 'lucide-react';
 import {
   ACTIVITIES_DATA,
@@ -323,8 +328,8 @@ function AppContent() {
         description: targetSeo.desc,
         canonicalUrl:
           currentTab === 'beranda'
-            ? 'https://karangtarunamanisjaya.github.io/katar/'
-            : `https://karangtarunamanisjaya.github.io/katar/#${currentTab}`,
+            ? 'https://katar-wxet.vercel.app/'
+            : `https://katar-wxet.vercel.app/#${currentTab}`,
       });
     }
   }, [currentTab, selectedActivity]);
@@ -480,17 +485,7 @@ function AppContent() {
           (currentUser.allowedMenus.includes('berita') || currentUser.allowedMenus.includes('tambah_berita'))))
   );
 
-  const [showLoginModal, setShowLoginModal] = useState<boolean>(() => {
-    try {
-      if (typeof window !== 'undefined' && window.location.search) {
-        const p = new URLSearchParams(window.location.search);
-        if (p.get('action') === 'verify_email' || p.get('code') || p.get('verifyCode')) {
-          return true;
-        }
-      }
-    } catch {}
-    return false;
-  });
+  const [showLoginModal, setShowLoginModal] = useState<boolean>(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -833,6 +828,26 @@ function AppContent() {
           withTursoSyncSuppressed(() => {
             localStorage.setItem('kt_users_list_v3', JSON.stringify(merged));
           });
+        } catch {}
+      }
+
+      if (updatedKeys.includes('kt_pending_members_v1')) {
+        try {
+          const pendingList = loadPendingRegistrations();
+          const current = currentUserRef.current;
+          if (current && current.id !== 'guest' && !isOwnerAdminAccount(current)) {
+            const rejectedMatch = pendingList.find(
+              (p) =>
+                p.status === 'Ditolak' &&
+                ((p.username || '').toLowerCase() === (current.username || '').toLowerCase() ||
+                  (current.email && (p.email || '').toLowerCase() === current.email.toLowerCase()))
+            );
+            if (rejectedMatch) {
+              handleLogout();
+              showToast('Sesi ditutup karena pendaftaran akun Anda tidak disetujui pengurus.');
+            }
+          }
+          window.dispatchEvent(new CustomEvent('kt_pending_members_updated', { detail: { list: pendingList } }));
         } catch {}
       }
 
@@ -1654,10 +1669,21 @@ function AppContent() {
       <LoginModal
         isOpen={showLoginModal}
         onLogin={handleLoginUser}
-        onRegisterUser={(newUser) => {
-          handleUpdateUsers([newUser, ...usersList]);
-          handleLoginUser(newUser);
-          showToast(`Akun ${newUser.name} berhasil didaftarkan dan diverifikasi! Selamat datang di Karang Taruna.`);
+        onRegisterPending={async (pendingReg: PendingMemberRegistration) => {
+          setSyncRevision((v) => v + 1);
+          showToast(
+            `Pendaftaran ${pendingReg.name} tersimpan di menu Anggota (Menunggu Persetujuan). Login aktif setelah disetujui pengurus.`
+          );
+          try {
+            await pushFullStateToTurso(
+              `Tambah pendaftaran anggota baru: ${pendingReg.name}`,
+              pendingReg.name
+            );
+            await pushBackupToGitHub(
+              `Tambah pendaftaran anggota baru: ${pendingReg.name}`,
+              pendingReg.name
+            ).catch(() => {});
+          } catch {}
         }}
         usersList={usersList}
         canDismiss={true}

@@ -31,8 +31,8 @@ export const DEFAULT_SEO = {
     'Portal resmi Karang Taruna Manis Jaya, Karang Taruna Kota Tangerang. Info kegiatan pemuda, sosial, agenda, warta, dan layanan warga.',
   keywords:
     'Karang Taruna Manis Jaya, Karang Taruna Tangerang, Karang Taruna Kota Tangerang, Karang Taruna Manis Jaya Tangerang, Karang Taruna Kelurahan Manis Jaya, Karang Taruna Jatiuwung, Katar Manis Jaya, Katar Tangerang, organisasi pemuda Tangerang, kegiatan pemuda Tangerang, bakti sosial pemuda, gotong royong Manis Jaya, futsal pemuda Tangerang, UMKM pemuda Banten, warta kepemudaan, agenda pemuda Manis Jaya',
-  canonicalUrl: 'https://karangtarunamanisjaya.github.io/katar/',
-  imageUrl: 'https://karangtarunamanisjaya.github.io/katar/logo.png?v=2',
+  canonicalUrl: 'https://katar-wxet.vercel.app/',
+  imageUrl: 'https://katar-wxet.vercel.app/logo.png?v=2',
   type: 'website' as const,
 };
 
@@ -112,15 +112,15 @@ export function updatePageSeo(options: SeoMetadataOptions): void {
       author: {
         '@type': 'Organization',
         name: options.articleData.authorName || 'Karang Taruna Manis Jaya',
-        url: 'https://karangtarunamanisjaya.github.io/katar/',
+        url: 'https://katar-wxet.vercel.app/',
       },
       publisher: {
         '@type': 'Organization',
         name: 'Karang Taruna Manis Jaya',
-        url: 'https://karangtarunamanisjaya.github.io/katar/',
+        url: 'https://katar-wxet.vercel.app/',
         logo: {
           '@type': 'ImageObject',
-          url: 'https://karangtarunamanisjaya.github.io/katar/logo.png',
+          url: 'https://katar-wxet.vercel.app/logo.png',
         },
       },
       description: description,

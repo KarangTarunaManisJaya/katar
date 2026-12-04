@@ -90,8 +90,8 @@ export const PengaturanUmumView: React.FC<PengaturanUmumViewProps> = ({ onToast,
   const [telepon, setTelepon] = useState(() => localStorage.getItem('kt_telepon') || '0812 8912 3456');
   const [website, setWebsite] = useState(() => {
     const saved = localStorage.getItem('kt_website');
-    if (!saved || saved.includes('karangtarunamanisjaya.my.id')) {
-      return 'https://karangtarunamanisjaya.github.io/katar';
+    if (!saved || saved.includes('karangtarunamanisjaya.my.id') || saved.includes('karangtarunamanisjaya.github.io')) {
+      return 'https://katar-wxet.vercel.app';
     }
     return saved;
   });

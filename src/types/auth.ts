@@ -20,6 +20,7 @@ export interface UserAccount {
   avatar?: string;
   divisi?: string;
   job?: string;
+  approvalStatus?: 'pending' | 'approved' | 'rejected';
 }
 
 export interface MenuItemDefinition {

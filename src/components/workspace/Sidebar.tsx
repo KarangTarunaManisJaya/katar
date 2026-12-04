@@ -29,6 +29,7 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { useTheme } from '../../context/ThemeContext';
 import { UserAccount, isOwnerAdminAccount } from '../../types/auth';
+import { loadPendingRegistrations } from '../../data/membersData';
 
 export type WorkspaceTab =
   | 'beranda'
@@ -80,10 +81,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [showCollapsedMenu, setShowCollapsedMenu] = useState(false);
   const [showProfileDetail, setShowProfileDetail] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
+  const [pendingMembersCount, setPendingMembersCount] = useState<number>(() =>
+    loadPendingRegistrations().filter((p) => p.status === 'Menunggu Persetujuan').length
+  );
 
   useEffect(() => {
     setAvatarError(false);
   }, [propCurrentUser?.avatar]);
+
+  useEffect(() => {
+    const refreshPendingCount = () => {
+      setPendingMembersCount(
+        loadPendingRegistrations().filter((p) => p.status === 'Menunggu Persetujuan').length
+      );
+    };
+    window.addEventListener('kt_pending_members_updated', refreshPendingCount);
+    window.addEventListener('kt_database_restored', refreshPendingCount);
+    window.addEventListener('kt_cloud_sync_update', refreshPendingCount);
+    return () => {
+      window.removeEventListener('kt_pending_members_updated', refreshPendingCount);
+      window.removeEventListener('kt_database_restored', refreshPendingCount);
+      window.removeEventListener('kt_cloud_sync_update', refreshPendingCount);
+    };
+  }, []);
 
   // Active user matching top header (di atas)
   const currentUser = propCurrentUser !== undefined ? propCurrentUser : (() => {
@@ -165,7 +185,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const administrasiItems = [
     { id: 'surat' as WorkspaceTab, label: 'Surat Menyurat', icon: Mail, badge: unreadLettersCount },
-    { id: 'anggota' as WorkspaceTab, label: 'Anggota', icon: Users },
+    {
+      id: 'anggota' as WorkspaceTab,
+      label: 'Anggota',
+      icon: Users,
+      badge: isMenuAllowed('anggota') && pendingMembersCount > 0 ? pendingMembersCount : undefined,
+    },
     { id: 'aset' as WorkspaceTab, label: 'Aset Organisasi', icon: Package },
     { id: 'jadwal' as WorkspaceTab, label: 'Jadwal Kegiatan', icon: Calendar },
     { id: 'berita' as WorkspaceTab, label: 'Berita Kegiatan', icon: Megaphone },

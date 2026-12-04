@@ -1221,6 +1221,7 @@ export const TURSO_PRIMARY_SYNC_KEYS = [
   'kt_asset_stock_opname_v1',
   'kt_asset_dokumen_v1',
   'kt_members_v3',
+  'kt_pending_members_v1',
   'kt_agenda_v1',
   'kt_agendas_v1',
   'kt_proposals_v2',
