@@ -59,6 +59,19 @@ export interface TursoExecutor {
 }
 
 let schemaInitializedOnce = false;
+let schemaInitPromise: Promise<boolean> | null = null;
+
+const REQUIRED_TURSO_TABLES = [
+  'org_live_state',
+  'news',
+  'members',
+  'assets',
+  'agenda',
+  'letters',
+  'kas',
+  'votings',
+  'verification_codes',
+];
 
 /**
  * Buat client libSQL langsung (jika dikonfigurasi manual di browser/CLI)
@@ -142,10 +155,28 @@ export const getTursoClient = (customConfig?: Partial<TursoConfig>): TursoExecut
  */
 export const initTursoSchema = async (client?: TursoExecutor | Client, force = false): Promise<boolean> => {
   if (schemaInitializedOnce && !force) return true;
+  if (schemaInitPromise && !force) return schemaInitPromise;
   const c = client || getTursoClient();
   if (!c) return false;
 
+  const runInit = async (): Promise<boolean> => {
   try {
+    // Cek cepat sekali apakah seluruh 9 tabel utama sudah ada agar tidak mengirim 20+ query berulang
+    if (!force) {
+      try {
+        const existingRes = await c.execute(
+          `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';`
+        );
+        const existingSet = new Set(
+          (existingRes.rows || []).map((r: any) => String(r.name || '').toLowerCase())
+        );
+        if (REQUIRED_TURSO_TABLES.every((t) => existingSet.has(t))) {
+          schemaInitializedOnce = true;
+          return true;
+        }
+      } catch {}
+    }
+
     await c.execute(`
       CREATE TABLE IF NOT EXISTS org_live_state (
         id TEXT PRIMARY KEY,
@@ -324,6 +355,12 @@ export const initTursoSchema = async (client?: TursoExecutor | Client, force = f
     console.warn('initTursoSchema notice:', err);
     return false;
   }
+  };
+
+  schemaInitPromise = runInit().finally(() => {
+    schemaInitPromise = null;
+  });
+  return schemaInitPromise;
 };
 
 /**
@@ -366,6 +403,11 @@ export const testTursoConnection = async (
       } else {
         const data = await res.json();
         if (res.ok && data.success) {
+          const remoteTables: string[] = Array.isArray(data.tables) ? data.tables.map(String) : [];
+          const remoteTableSet = new Set(remoteTables.map((t) => t.toLowerCase()));
+          if (REQUIRED_TURSO_TABLES.every((t) => remoteTableSet.has(t))) {
+            schemaInitializedOnce = true;
+          }
           const c = getTursoClient(hasCustom ? config : undefined);
           if (c && (!data.tableCount || data.tableCount === 0)) {
             await initTursoSchema(c);
@@ -385,7 +427,7 @@ export const testTursoConnection = async (
             success: true,
             url: data.url,
             tableCount: data.tableCount,
-            tables: data.tables,
+            tables: remoteTables,
             message: data.message || `Berhasil terhubung ke Turso Database! (${data.tableCount ?? 0} tabel aktif)`,
           };
         }

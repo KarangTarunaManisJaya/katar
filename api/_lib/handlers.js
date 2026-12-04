@@ -120,6 +120,16 @@ function normalizeGitHubDbBranch(rawBranch) {
   return cleaned;
 }
 
+function normalizeGitHubToken(rawToken) {
+  return String(rawToken || '')
+    .trim()
+    .replace(/^GITHUB_TOKEN\s*=\s*/i, '')
+    .replace(/^Bearer\s+/i, '')
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/[\r\n]+/g, '')
+    .trim();
+}
+
 function getGitHubHeaders(token) {
   const headers = {
     Accept: 'application/vnd.github+json',
@@ -809,11 +819,17 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
     const repo = normalizeGitHubRepo(process.env.GITHUB_REPO);
     const dbBranch = normalizeGitHubDbBranch(process.env.GITHUB_DB_BRANCH);
     const dbFile = (process.env.GITHUB_DB_FILE || DEFAULT_GITHUB_DB_FILE).trim();
-    const token = (process.env.GITHUB_TOKEN || '').trim();
-    const headers = getGitHubHeaders(token || undefined);
+    const token = normalizeGitHubToken(process.env.GITHUB_TOKEN);
+    let activeHeaders = getGitHubHeaders(token || undefined);
 
     try {
-      const repoRes = await fetch(`https://api.github.com/repos/${repo}`, { headers });
+      let tokenRejected = false;
+      let repoRes = await fetch(`https://api.github.com/repos/${repo}`, { headers: activeHeaders });
+      if (repoRes.status === 401 && token) {
+        tokenRejected = true;
+        activeHeaders = getGitHubHeaders(undefined);
+        repoRes = await fetch(`https://api.github.com/repos/${repo}`, { headers: activeHeaders });
+      }
       if (!repoRes.ok) {
         sendJson(res, 200, {
           success: false,
@@ -831,7 +847,8 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
 
       const repoJson = await repoRes.json();
       const defaultBranch = String(repoJson?.default_branch || 'main');
-      const canWrite = Boolean(token && repoJson?.permissions?.push);
+      const canWrite = Boolean(token && !tokenRejected && repoJson?.permissions?.push);
+      const headers = activeHeaders;
 
       const [mainCommitRes, backupBranchRes, backupFileRes] = await Promise.all([
         fetch(`https://api.github.com/repos/${repo}/commits/${encodeURIComponent(defaultBranch)}`, { headers }).catch(
@@ -887,6 +904,8 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
         runtime: process.env.VERCEL ? 'vercel-serverless' : 'node-server',
         message: canWrite
           ? `GitHub Database (${repo} · branch ${dbBranch}) terhubung penuh (Baca & Tulis Real-Time)!`
+          : tokenRejected
+          ? `GITHUB_TOKEN di Vercel tidak valid / kedaluwarsa (HTTP 401). Buat token baru (Contents: Read & Write) di GitHub dan perbarui di Environment Variables Vercel.`
           : token
           ? `GITHUB_TOKEN terpasang, namun belum memiliki izin tulis (Contents: Read & Write) ke ${repo}.`
           : `Repository GitHub (${repo}) terbaca. Tambahkan GITHUB_TOKEN di Vercel Environment Variables agar Turso bisa sinkron otomatis ke GitHub.`,
@@ -910,7 +929,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
     const repo = normalizeGitHubRepo(process.env.GITHUB_REPO);
     const dbBranch = normalizeGitHubDbBranch(process.env.GITHUB_DB_BRANCH);
     const dbFile = (process.env.GITHUB_DB_FILE || DEFAULT_GITHUB_DB_FILE).trim();
-    const token = (process.env.GITHUB_TOKEN || '').trim();
+    const token = normalizeGitHubToken(process.env.GITHUB_TOKEN);
 
     if (!token) {
       sendJson(res, 200, {
@@ -1024,7 +1043,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
     const repo = normalizeGitHubRepo(process.env.GITHUB_REPO);
     const dbBranch = normalizeGitHubDbBranch(process.env.GITHUB_DB_BRANCH);
     const dbFile = (process.env.GITHUB_DB_FILE || DEFAULT_GITHUB_DB_FILE).trim();
-    const token = (process.env.GITHUB_TOKEN || '').trim();
+    const token = normalizeGitHubToken(process.env.GITHUB_TOKEN);
 
     try {
       let payload = null;
@@ -1094,7 +1113,7 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
     const repo = normalizeGitHubRepo(process.env.GITHUB_REPO);
     const dbBranch = normalizeGitHubDbBranch(process.env.GITHUB_DB_BRANCH);
     const dbFile = (process.env.GITHUB_DB_FILE || DEFAULT_GITHUB_DB_FILE).trim();
-    const ghToken = (process.env.GITHUB_TOKEN || '').trim();
+    const ghToken = normalizeGitHubToken(process.env.GITHUB_TOKEN);
 
     let tursoStatus = {
       connected: false,
@@ -1148,8 +1167,14 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
     };
 
     try {
-      const headers = getGitHubHeaders(ghToken || undefined);
-      const repoRes = await fetch(`https://api.github.com/repos/${repo}`, { headers });
+      let tokenRejected = false;
+      let headers = getGitHubHeaders(ghToken || undefined);
+      let repoRes = await fetch(`https://api.github.com/repos/${repo}`, { headers });
+      if (repoRes.status === 401 && ghToken) {
+        tokenRejected = true;
+        headers = getGitHubHeaders(undefined);
+        repoRes = await fetch(`https://api.github.com/repos/${repo}`, { headers });
+      }
       if (repoRes.ok) {
         const repoJson = await repoRes.json();
         const defaultBranch = String(repoJson?.default_branch || 'main');
@@ -1172,10 +1197,11 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
         }
 
         const backupFileExists = Boolean(backupFileRes && backupFileRes.ok);
+        const canWrite = Boolean(ghToken && !tokenRejected && repoJson?.permissions?.push);
         githubStatus = {
           connected: true,
           hasToken: Boolean(ghToken),
-          canWrite: Boolean(ghToken && repoJson?.permissions?.push),
+          canWrite,
           repo,
           defaultBranch,
           branch: dbBranch,
@@ -1184,8 +1210,10 @@ ATURAN UTAMA GAYA CHAT MANUSIA (SINGKAT, PADAT, NATURAL):
           backupFileExists,
           mainCommitSha,
           mainCommitDate,
-          message: Boolean(ghToken && repoJson?.permissions?.push)
+          message: canWrite
             ? `GitHub (${repo} · ${dbBranch}) terhubung Baca & Tulis`
+            : tokenRejected
+            ? `GITHUB_TOKEN tidak valid / kedaluwarsa (HTTP 401) — perbarui token di Vercel`
             : `GitHub (${repo}) terbaca (butuh GITHUB_TOKEN untuk auto-tulis)`,
         };
       } else {
